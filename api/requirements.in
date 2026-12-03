@@ -1,0 +1,22 @@
+# Direct runtime dependencies of the API: LangGraph workflow, prompts, chat model, context store, REST + auth, MCP client.
+# Exact pins live in requirements.txt.
+langgraph>=1.0.0
+langgraph-checkpoint-sqlite>=3.0.0
+alembic>=1.13.0
+langchain>=1.0.0                 # init_chat_model / init_embeddings: provider chosen in .env (D2b-1)
+langchain-openai>=0.3.0          # openai + azure_openai providers; other providers: pip install langchain-<provider>
+langchain-core>=0.3.0
+fastmcp>=2.10.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pyjwt[crypto]>=2.9.0
+httpx>=0.27.0
+tiktoken>=0.7.0
+pyarrow>=17.0.0
+sqlalchemy>=2.0.35
+pyodbc>=5.1.0
+azure-identity>=1.17.0
+jinja2>=3.1.4                    # prompt templates (StrictUndefined)
+pydantic>=2.10.0
+pydantic-settings>=2.4.0
+python-dotenv>=1.0.1

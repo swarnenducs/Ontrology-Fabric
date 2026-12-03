@@ -20,21 +20,26 @@ env/
 .env.*
 !.env.example
 
-# Generated data (never commit)
-data/*.sqlite
-data/*.sqlite-*
-data/*.sqlite.tmp
-data/*.meta.json
-# ...except the synthetic local mirror (seed 42), committed by request so a fresh clone can run at once
-!data/gold_dbo.sqlite
-!data/gold_dbo.meta.json
-data/chroma_ontology_db/
-data/exports/
-data/results/
+# Generated data (never commit), in every project (mcp_server/, api/, ui/)
+**/data/*.sqlite
+**/data/*.sqlite-*
+**/data/*.sqlite.tmp
+**/data/*.meta.json
+**/data/exports/
+**/data/results/
+# ...except, committed by request so a fresh clone runs at once without API calls:
+#    the synthetic local Gold mirror (seed 42) and the ontology Chroma index (ontology text + embeddings)
+!mcp_server/data/gold_dbo.sqlite
+!mcp_server/data/gold_dbo.meta.json
+# mcp_server/data/chroma_ontology_db/ is committed (its chroma.sqlite3 is not matched by the rules above);
+# only Chroma's temporary files are ignored
+mcp_server/data/chroma_ontology_db/**/*.tmp
+# working copies the server reads (Chroma rewrites files it opens; the committed index stays untouched)
+**/data/chroma_runtime/
 
 # Confidential evidence sources
-ontology/source/*
-!ontology/source/.gitkeep
+mcp_server/ontology/source/*
+!mcp_server/ontology/source/.gitkeep
 
 # Test / eval outputs
 eval/reports/

@@ -1,0 +1,7 @@
+# Direct runtime dependencies of the UI: Gradio app talking only to the REST API.
+# Exact pins live in requirements.txt.
+gradio>=6.0,<7.0
+httpx>=0.27.0
+pydantic>=2.10.0
+pydantic-settings>=2.4.0
+python-dotenv>=1.0.1

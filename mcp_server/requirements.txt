@@ -1,0 +1,19 @@
+# Runtime dependencies, exact pins (from requirements.in, Python 3.12).
+fastmcp==4.2.6
+uvicorn[standard]==0.55.0
+langchain==1.5.2
+langchain-openai==1.8.5
+langchain-core==1.8.5
+chromadb==1.5.9
+sqlalchemy==2.1.9
+pyodbc==5.5.0
+azure-identity==1.27.1
+sqlglot==30.37.0
+pyyaml==6.0.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+openpyxl==3.1.5
+python-pptx==1.0.2
+reportlab==5.1.3
+faker==40.69.0

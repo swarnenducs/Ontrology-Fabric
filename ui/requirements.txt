@@ -1,0 +1,6 @@
+# Runtime dependencies, exact pins (from requirements.in, Python 3.12).
+gradio==6.33.0
+httpx==0.29.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.4

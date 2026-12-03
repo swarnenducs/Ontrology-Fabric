@@ -1,4 +1,7 @@
-# Full environment lock (runtime + dev), Python 3.12, Windows x64. Install: pip install -r requirements.lock
+# Lock of the one shared local dev environment (.venv) used by mcp_server/, api/, ui/ and system_tests/
+# (runtime + dev), Python 3.12, Windows x64. Install: pip install -r requirements.lock
+# Each project lists its own dependencies in <project>/requirements*.txt; a per-project lock is made
+# when a project moves to its own repository.
 CacheControl==0.15.0
 Faker==40.69.0
 Jinja2==3.1.6

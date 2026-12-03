@@ -1,0 +1,6 @@
+# Test/tooling dependencies, exact pins (from requirements-dev.in).
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+freezegun==1.5.5
+pip-audit==2.10.1

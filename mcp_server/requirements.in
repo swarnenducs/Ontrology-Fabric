@@ -1,0 +1,20 @@
+# Direct runtime dependencies of the MCP server: ontology, retrieval (Chroma + embeddings), SQL validation/execution, procedures, reports.
+# Exact pins live in requirements.txt.
+fastmcp>=2.10.0
+uvicorn[standard]>=0.30.0
+langchain>=1.0.0                 # init_chat_model / init_embeddings: provider chosen in .env (D2b-1)
+langchain-openai>=0.3.0          # openai + azure_openai providers; other providers: pip install langchain-<provider>
+langchain-core>=0.3.0
+chromadb>=0.6.0
+sqlalchemy>=2.0.35
+pyodbc>=5.1.0
+azure-identity>=1.17.0
+sqlglot>=25.0.0
+pyyaml>=6.0.2
+pydantic>=2.10.0
+pydantic-settings>=2.4.0
+python-dotenv>=1.0.1
+openpyxl>=3.1.5
+python-pptx>=1.0.2
+reportlab>=4.2.5
+faker>=33.0.0

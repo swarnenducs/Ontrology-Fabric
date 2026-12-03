@@ -11,7 +11,8 @@ Checkpoint mode: `per_phase`
 | 4 | SQL layer | DONE | 2026-12-03 | 895f25e | 277/0 (126 new) | Azure engine tested offline only; views not queryable until workbook (OI-01); LOCAL_UNSUPPORTED for PERCENTILE/APPLY/PIVOT |
 | 5 | Retrieval | DONE | 2026-12-03 | 531b4ab | 344/0 (67 new) + 10/0 real-embedding | Views/procedures listed but not usable until the workbook arrives; distance ceiling 0.75 to be tuned in the Phase 13 eval |
 | 6 | Context store & checkpointers (milestone) | DONE | 2026-12-03 | 28508ed | 380/0 (36 new), 10 skipped | SQL Server legs of CM-05/CM-07 unverified (no Docker / SQL Server); C6/C7 tables built pending confirmation |
-| 7 | Prompt registry | DONE | 2026-12-03 | staged | 445/0 (65 new), 10 skipped + 14/0 real-LLM | Prompt quality beyond these checks measured in the Phase 13 eval; clarification matching needs every word of an option ("ASP" alone does not pick "realized price or ASP") |
+| 7 | Prompt registry | DONE | 2026-12-03 | 9cf33d3 | 445/0 (65 new), 10 skipped + 14/0 real-LLM | Prompt quality beyond these checks measured in the Phase 13 eval; clarification matching needs every word of an option ("ASP" alone does not pick "realized price or ASP") |
+| 7b | Split into three independent projects (user request) | DONE | 2026-12-03 | staged | mcp_server 333/0, api 134/0 (10 skipped), ui 11/0, system 1/0; real: 14 + 11 + 1 | How full results reach the report tools across processes (Phase 8); per-project locks when a project moves out |
 | 8 | FastMCP server | TODO | | | | |
 | 9 | LangGraph workflow | TODO | | | | |
 | 10 | Services (chat, history, context, summaries) | TODO | | | | |
@@ -20,22 +21,25 @@ Checkpoint mode: `per_phase`
 | 13 | Golden eval & full local validation | TODO | | | | |
 | 14 | Azure readiness (final) | TODO | | | | |
 
-## Where things stand (after Phase 7, 2026-12-03)
+## Where things stand (after Phase 7b, 2026-12-03)
 
 **Working end to end today (local mode, no Azure):** a question goes in; the retriever builds an evidence context from the ontology; the prompts route, ground, generate T-SQL; the validator checks it; the executor runs it read-only on the local mirror. 14 real-model checks prove this chain works for four golden questions. What is still missing is the glue: the LangGraph workflow (Phase 9), the MCP tools (Phase 8), the services, the REST API and the UI.
 
+**Layout (Phase 7b):** three projects that share no code, each movable to its own repository: `mcp_server/` (ontology, retrieval, SQL, Gold data), `api/` (prompts, workflow, context store, REST + auth) and `ui/` (Gradio, calls the REST API). `system_tests/` checks them together. Run each project's tests from its folder: `../.venv/Scripts/python -m pytest`.
+
 | Area | Done | Where |
 |---|---|---|
-| Config & harness | Typed settings (`local` / `azure`), `.env` only for secrets, test markers and gates, stub LLM, JWT test tokens; admin keys stored only as SHA-256 hashes | `src/config.py`, `tests/conftest.py` |
-| LLM | Provider-agnostic chat and embedding factory (currently `gpt-5.5`, `text-embedding-3-small`) | `src/llm/factory.py` |
-| Ontology | YAML loaded, typed and integrity-checked (NL-07, 10 documented waivers); synonym, object, column and condition-code indexes; join graph with canonical paths | `src/ontology/loader.py`, `graph.py` |
-| Local data | Synthetic Gold mirror, 11 tables, ~32k rows, deterministic (seed 42), with a metadata file of row counts and hashes. **Committed** (`data/gold_dbo.sqlite` + `.meta.json`); rebuild with `scripts/seed_gold_mirror.py` | `data/`, `scripts/seed_gold_mirror.py` |
-| SQL layer | T-SQL validator (read-only, allow-listed objects, row cap, ontology rules), T-SQL → SQLite rewrite (dates, TRY_CAST, string +, DATEADD day-zero), read-only executor; Azure engine tested offline only | `src/sql/` |
-| Retrieval | Lexical pins + Chroma vector candidates + join expansion; NOT_DOCUMENTED for unknown objects, columns and codes; earlier clarifications pin the chosen meaning | `src/ontology/retriever.py`, `vector_index.py` |
-| Context store | Session, turn, summary, snapshot, audit, feedback, backlog and export tables through Alembic; SQLite locally, Azure SQL later; checkpoint saver for SQL Server tested against SqliteSaver (CM-05) | `src/db/`, `migrations/` |
-| Prompts | 10 versioned prompts with Pydantic outputs, no built-in schema knowledge, user text fenced; `PromptRunner` with the stub's interface | `src/prompts/` |
+| Config & harness | Typed settings per project (`local` / `azure`), each project's `.env` holds only its own keys; test markers and gates, stub LLM, JWT test tokens; admin keys stored only as SHA-256 hashes | `*/…/config.py`, `*/tests/conftest.py` |
+| LLM | Provider-agnostic factories: chat in the API (currently `gpt-5.5`), embeddings in the MCP server (`text-embedding-3-small`) | `api/nl2sql_api/llm/`, `mcp_server/fabric_mcp/llm/` |
+| Ontology | YAML loaded, typed and integrity-checked (NL-07, 10 documented waivers); synonym, object, column and condition-code indexes; join graph with canonical paths | `mcp_server/fabric_mcp/ontology/` |
+| Local data | Synthetic Gold mirror, 11 tables, ~32k rows, deterministic (seed 42) + meta file. **Committed**; rebuild with `mcp_server/scripts/seed_gold_mirror.py` | `mcp_server/data/` |
+| SQL layer | T-SQL validator (read-only, allow-listed objects, row cap, ontology rules), T-SQL → SQLite rewrite (dates, TRY_CAST, string +, DATEADD day-zero), read-only executor; Azure engine tested offline only | `mcp_server/fabric_mcp/sql/` |
+| Retrieval | Lexical pins + Chroma vector candidates + join expansion; NOT_DOCUMENTED for unknown objects, columns and codes; earlier clarifications pin the chosen meaning. Chroma index **committed**; readers use a git-ignored working copy | `mcp_server/fabric_mcp/ontology/retriever.py`, `vector_index.py` |
+| Context store | Session, turn, summary, snapshot, audit, feedback, backlog and export tables through Alembic; SQLite locally, Azure SQL later; checkpoint saver for SQL Server tested against SqliteSaver (CM-05) | `api/nl2sql_api/db/`, `api/migrations/` |
+| Prompts | 10 versioned prompts with Pydantic outputs, no built-in schema knowledge, user text fenced; `PromptRunner` with the stub's interface; tests use ontology fixtures exported by the MCP server | `api/nl2sql_api/prompts/` |
+| UI | Settings only so far (separate process, REST client to come in Phase 12) | `ui/nl2sql_ui/` |
 
-**Tests:** 445 pass in the default run (10 skipped: the SQL Server parts of CM-05/CM-07, no SQL Server here), plus 10 real-embedding and 14 real-LLM tests run on demand.
+**Tests:** default runs: mcp_server 333, api 134 (10 skipped: the SQL Server parts of CM-05/CM-07, no SQL Server here), ui 11, system_tests 1, all passing. On demand (`-m real_llm`): mcp_server 11 (real embeddings), api 1 (chat smoke), system_tests 14 (prompts end to end), all passing.
 
 **Not verified yet:** anything against real Azure (SQL, Azure OpenAI, Entra); views and procedures stay listed but unusable until the workbook arrives (OI-01).
 
