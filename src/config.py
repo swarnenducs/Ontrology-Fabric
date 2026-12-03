@@ -98,6 +98,9 @@ class Settings(BaseSettings):
 
     # --- local only ---------------------------------------------------------------
     CONTEXT_DB_PATH: Path = Path("data/context_store.sqlite")
+    # LangGraph SqliteSaver keeps its own tables; a separate file keeps the Alembic-managed context schema
+    # identical in both backends (CM-07).
+    CHECKPOINT_DB_PATH: Path = Path("data/checkpoints.sqlite")
     GOLD_DB_PATH: Path = Path("data/gold_dbo.sqlite")
 
     # --- Local files (both envs, plan.md §1.1) -------------------------------------
