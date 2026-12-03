@@ -16,6 +16,8 @@ from nl2sql_api.graph.results import ResultStore
 from nl2sql_api.graph.store import TurnStore
 from nl2sql_api.graph.tokens import TokenCounter
 from nl2sql_api.graph.workflow import Workflow
+from nl2sql_api.services.container import Services, build_services
+from nl2sql_api.services.context_service import SummaryService
 from tests.support.fake_mcp import PROC, FakeMcp
 from tests.support.stub_llm import StubLLM
 
@@ -91,6 +93,7 @@ class Kit:
     mcp: FakeMcp
     store: TurnStore
     workflow: Workflow
+    services: Services
 
     def ask(self, question: str, **kw):
         return self.workflow.run_turn(SESSION, USER, question, **kw)
@@ -111,10 +114,17 @@ class Kit:
 
 
 def make_kit(settings: Settings, llm: StubLLM | None = None, mcp: FakeMcp | None = None) -> Kit:
+    """Workflow + services on a migrated SQLite context store. Summary retries do not sleep."""
+    settings = settings.model_copy(update={"SUMMARY_RETRY_BASE_S": 0.0})
     upgrade(get_context_engine(settings))
     llm = llm or default_llm()
     mcp = mcp or FakeMcp()
-    store = TurnStore(session_factory(settings))
-    deps = Deps(settings=settings, llm=llm, mcp=mcp, store=store,
-                results=ResultStore(settings.resolve(settings.RESULTS_DIR)), counter=TokenCounter(settings.LLM_CHAT_MODEL))
-    return Kit(settings, llm, mcp, store, Workflow(deps, get_checkpointer(settings)))
+    sessions = session_factory(settings)
+    store = TurnStore(sessions)
+    results = ResultStore(settings.resolve(settings.RESULTS_DIR))
+    summaries = SummaryService(settings, sessions, llm, results)
+    deps = Deps(settings=settings, llm=llm, mcp=mcp, store=store, results=results,
+                counter=TokenCounter(settings.LLM_CHAT_MODEL), summaries=summaries)
+    workflow = Workflow(deps, get_checkpointer(settings))
+    services = build_services(settings, llm=llm, mcp=mcp, workflow=workflow, summaries=summaries)
+    return Kit(settings, llm, mcp, store, workflow, services)

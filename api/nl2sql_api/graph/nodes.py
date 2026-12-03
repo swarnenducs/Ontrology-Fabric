@@ -16,7 +16,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langchain_core.runnables import RunnableConfig
@@ -63,10 +63,15 @@ class Deps:
     store: TurnStore
     results: ResultStore
     counter: TokenCounter
+    summaries: SessionSummarizer | None = None
 
     @property
     def data_mode(self) -> str:
         return "local_mirror" if self.settings.is_local else "fabric"
+
+
+class SessionSummarizer(Protocol):
+    def summarize(self, session_id: str, trigger: str, *, wait: bool = True) -> Any: ...
 
 
 class _Failed(Exception):
@@ -496,38 +501,26 @@ class Nodes:
 
     # ------------------------------------------------------------------ end of session
     def summarize_session(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
+        """The end-of-session trigger from chat ("end session"); the same idempotent service as the API's end
+        route, so both give one summary (SUM-02, SUM-20)."""
         session_id, _ = self._ids(config)
-        snapshot = self.d.store.latest_snapshot(session_id)
-        turns = self.d.store.turns(session_id, after_request_id=snapshot.covered_through_request_id if snapshot else None)
-        if not turns and snapshot is None:
-            return {"answer": "This session has no questions yet, so there is nothing to summarize.",
-                    "status": "summarized", "generation": {"empty": True}}
-        try:
-            out = self._llm("SESSION_SUMMARY_PROMPT", {
-                "earlier_summary": snapshot.summary_text if snapshot else "",
-                "turns": [t.__dict__ for t in turns], "files": self.d.store.export_files(session_id)})
-        except _Failed:
-            return {"generation": {"summary": None, "through": turns[-1].request_id if turns else None}}
-        return {"generation": {"summary": out.model_dump(), "through": turns[-1].request_id if turns else None}}
+        if self.d.summaries is None:  # wiring without the services: report it as not written
+            log.error("no summary service configured; session %s was not summarised", session_id)
+            return {"generation": {"summary_status": "failed"}}
+        result = self.d.summaries.summarize(session_id, "end")
+        if result is None:
+            return {"generation": {"empty": True}}
+        return {"generation": {"summary_status": result.status, "summary_text": result.summary_text}}
 
-    def save_summary(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
-        session_id, user_id = self._ids(config)
+    def save_summary(self, state: GraphState) -> dict[str, Any]:
         gen = state.get("generation") or {}
         if gen.get("empty"):  # sessions with no turns get no summary (plan.md §9.4)
-            return {}
-        summary = gen.get("summary")
-        if summary is None:
-            self.d.store.save_summary(session_id=session_id, user_id=user_id, values={}, status="failed",
-                                      trigger="end", covered_through_request_id=gen.get("through"))
-            return {"answer": "The session summary could not be written right now; it is marked as pending and "
-                              "will be retried.", "status": "failed"}
-        self.d.store.save_summary(session_id=session_id, user_id=user_id, status="done", trigger="end",
-                                  covered_through_request_id=gen.get("through"), values={
-                                      "summary_text": summary["summary_text"], "key_metrics_json": summary["key_findings"],
-                                      "objects_used": summary["objects_used"],
-                                      "not_documented_requests": summary["not_documented_requests"],
-                                      "clarifications": summary["clarifications"], "files_generated": summary["files"]})
-        return {"answer": summary["summary_text"], "status": "summarized"}
+            return {"answer": "This session has no questions yet, so there is nothing to summarize.",
+                    "status": "summarized"}
+        if gen.get("summary_status") == "done":
+            return {"answer": gen["summary_text"], "status": "summarized"}
+        return {"answer": "The session summary could not be written right now; it is marked as pending and "
+                          "will be retried.", "status": "failed"}
 
     # ------------------------------------------------------------------ log_turn
     def log_turn(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:

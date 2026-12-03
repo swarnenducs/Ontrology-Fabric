@@ -53,6 +53,7 @@ SESSION_ID = 64
 REQUEST_ID = 64
 USER_ID = 128
 TITLE = 200
+LEASE_TOKEN = 36  # uuid4
 
 SUMMARY_STATUSES = ("pending", "done", "failed")
 SUMMARY_TRIGGERS = ("end", "new_session", "idle")
@@ -117,6 +118,10 @@ class ChatSession(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_activity_at: Mapped[datetime] = mapped_column(default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column()
+    # One turn at a time (CM-30): a lease taken by an atomic UPDATE, released at the end of the turn and
+    # expiring by itself if the process dies (revision 0002).
+    lock_token: Mapped[str | None] = mapped_column(String(LEASE_TOKEN))
+    locked_until: Mapped[datetime | None] = mapped_column()
 
     __table_args__ = (Index(None, "user_id", "last_activity_at"),)
 
@@ -174,6 +179,9 @@ class SessionSummary(Base):
     trigger: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    # One summariser at a time per session (SUM-20); an expired lease lets a restarted app take over (SUM-23).
+    lease_token: Mapped[str | None] = mapped_column(String(LEASE_TOKEN))
+    lease_until: Mapped[datetime | None] = mapped_column()
 
     __table_args__ = (
         Index(None, "user_id", "updated_at"),

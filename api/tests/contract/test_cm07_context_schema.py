@@ -26,7 +26,8 @@ pytestmark = [pytest.mark.gate_pr]
 S, T, J, I, B, SI, DT, D, BL = "str", "text", "json", "int", "bigint", "smallint", "dt", "date", "blob"
 EXPECTED: dict[str, dict[str, tuple[str, int | None, bool]]] = {
     "chat_sessions": {"session_id": (S, 64, False), "user_id": (S, 128, False), "title": (S, 200, True),
-                      "created_at": (DT, None, False), "last_activity_at": (DT, None, False), "deleted_at": (DT, None, True)},
+                      "created_at": (DT, None, False), "last_activity_at": (DT, None, False), "deleted_at": (DT, None, True),
+                      "lock_token": (S, 36, True), "locked_until": (DT, None, True)},
     "chat_session_log": {
         "id": (B, None, False), "user_id": (S, 128, False), "session_id": (S, 64, False), "title": (S, 200, True),
         "request_id": (S, 64, False), "user_prompt": (T, None, False), "intent": (S, 32, True),
@@ -41,7 +42,7 @@ EXPECTED: dict[str, dict[str, tuple[str, int | None, bool]]] = {
         "objects_used": (J, None, True), "not_documented_requests": (J, None, True), "clarifications": (J, None, True),
         "files_generated": (J, None, True), "status": (S, 16, False), "attempts": (I, None, False),
         "covered_through_request_id": (S, 64, True), "trigger": (S, 16, True), "created_at": (DT, None, False),
-        "updated_at": (DT, None, False)},
+        "updated_at": (DT, None, False), "lease_token": (S, 36, True), "lease_until": (DT, None, True)},
     "context_snapshots": {
         "id": (B, None, False), "user_id": (S, 128, False), "session_id": (S, 64, False), "version": (I, None, False),
         "summary_text": (T, None, False), "tokens_before": (I, None, False), "tokens_after": (I, None, False),

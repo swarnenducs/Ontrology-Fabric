@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import Any, Callable
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -91,18 +91,25 @@ class Workflow:
         snap = self.graph.get_state(self.config(session_id, user_id))
         return snap.interrupts[0].value if snap.interrupts else None
 
-    def run_turn(self, session_id: str, user_id: str, question: str, request_id: str | None = None) -> TurnOutcome:
+    def run_turn(self, session_id: str, user_id: str, question: str, request_id: str | None = None,
+                 on_step: Callable[[str], None] | None = None) -> TurnOutcome:
         payload: dict[str, Any] = {"question": question}
         if request_id:
             payload["request_id"] = request_id
-        return self._run(payload, session_id, user_id)
+        return self._run(payload, session_id, user_id, on_step)
 
-    def resume(self, session_id: str, user_id: str, answer: str) -> TurnOutcome:
-        return self._run(Command(resume={"answer": answer}), session_id, user_id)
+    def resume(self, session_id: str, user_id: str, answer: str,
+               on_step: Callable[[str], None] | None = None) -> TurnOutcome:
+        return self._run(Command(resume={"answer": answer}), session_id, user_id, on_step)
 
-    def _run(self, payload: Any, session_id: str, user_id: str) -> TurnOutcome:
+    def _run(self, payload: Any, session_id: str, user_id: str, on_step: Callable[[str], None] | None) -> TurnOutcome:
+        """``on_step(node)`` is called after each node (progress for the streaming API)."""
         config = self.config(session_id, user_id)
-        self.graph.invoke(payload, config)
+        for chunk in self.graph.stream(payload, config, stream_mode="updates"):
+            if on_step is not None:
+                for node in chunk:
+                    if node != "__interrupt__":
+                        on_step(node)
         snap = self.graph.get_state(config)
         state = snap.values
         if snap.interrupts:
@@ -114,8 +121,9 @@ class Workflow:
                            context_tokens=state.get("context_tokens"))
 
 
-def workflow_from_settings(settings: Settings, *, llm=None, mcp=None) -> Workflow:
-    """The production wiring: real chat model, MCP over HTTP, the context store and the env's checkpointer."""
+def workflow_from_settings(settings: Settings, *, llm=None, mcp=None, summaries=None) -> Workflow:
+    """The production wiring: real chat model, MCP over HTTP, the context store and the env's checkpointer.
+    ``summaries`` is the services' ``SummaryService`` (end-of-session from chat)."""
     from nl2sql_api.db.checkpointer import get_checkpointer
     from nl2sql_api.db.context_engine import session_factory
     from nl2sql_api.graph.mcp_gateway import gateway_from_settings
@@ -126,5 +134,5 @@ def workflow_from_settings(settings: Settings, *, llm=None, mcp=None) -> Workflo
 
     deps = Deps(settings=settings, llm=llm or runner_from_settings(settings), mcp=mcp or gateway_from_settings(settings),
                 store=TurnStore(session_factory(settings)), results=ResultStore(settings.resolve(settings.RESULTS_DIR)),
-                counter=TokenCounter(settings.LLM_CHAT_MODEL))
+                counter=TokenCounter(settings.LLM_CHAT_MODEL), summaries=summaries)
     return Workflow(deps, get_checkpointer(settings))

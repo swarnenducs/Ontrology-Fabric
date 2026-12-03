@@ -324,10 +324,10 @@ def test_end_session_writes_the_summary(kit: Kit) -> None:
 
 def test_end_session_summary_failure_is_marked(kit: Kit) -> None:
     run(kit, Q1)
-    kit.llm.fail_next("SESSION_SUMMARY_PROMPT", Fail.TIMEOUT)
+    kit.llm.fail_next("SESSION_SUMMARY_PROMPT", Fail.TIMEOUT, times=3)  # every retry fails (SUM-21)
     state, _ = run(kit, "end session")
     (summary,) = kit.rows(SessionSummary)
-    assert summary.status == "failed" and summary.attempts == 1 and "pending" in state["answer"]
+    assert summary.status == "failed" and summary.attempts == 3 and "pending" in state["answer"]
 
 
 def test_end_of_empty_session(kit: Kit) -> None:

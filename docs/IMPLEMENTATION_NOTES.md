@@ -321,6 +321,23 @@ The user asked for the API, MCP server and UI in different folders that **share 
 
 ---
 
+## 4l. Phase 10 decisions (services)
+
+| ID | Decision | Why |
+|---|---|---|
+| D10-1 | `api/nl2sql_api/services/`: `history_service.py` (create, list with summary labels and search, turns, soft delete, owner-checked export lookup), `chat_service.py` (send, resume, pending question, end), `context_service.py` (`SummaryService` + `SummaryJobs`) and `container.py` (`build_services`, `Services.start/stop`). | Plan §2 layout; the REST layer (Phase 11) only maps these to routes. |
+| D10-2 | Ownership: every service call checks the session belongs to the caller and is not deleted; unknown, foreign and deleted sessions (and files) raise one error, `SessionNotFound` (→ 404, never revealing existence). Export files resolve only to paths under `EXPORTS_DIR` from the database row (SEC-08). | CM-02, CM-08, plan §11a. |
+| D10-3 | One turn per session is a **lease** on the session row (`lock_token`, `locked_until`; migration 0002), taken with an atomic `UPDATE … WHERE lease free or expired`, released in `finally`; a crashed process's lease expires after `SESSION_LOCK_TTL_S` (900 s). A busy session raises `SessionBusy` (→ 409). Ending a session takes the same lock. | Plan §9.4 suggested a row lock / `BEGIN IMMEDIATE` held for the turn; on SQLite that would block the workflow's own writes, and a lease behaves the same on SQLite and Azure SQL and across instances. |
+| D10-4 | One summariser per session is a lease on the summary row (`lease_token`, `lease_until`, `SUMMARY_LEASE_S` 120 s). `summarize(session, trigger)` returns the existing summary when it already covers the last logged turn (idempotent on `(session_id, covered_through_request_id)`); concurrent callers wait for the lease and then see the result, so one LLM call (SUM-20). A later trigger with new turns updates the same row (SUM-09). | Plan §9.4 rules. |
+| D10-5 | Retries: up to `SUMMARY_MAX_ATTEMPTS` (3) with backoff `SUMMARY_RETRY_BASE_S × 2^n`; `attempts` counts the tries of the latest run; after the last failure `status=failed`, listed as "summary pending" until the next trigger or `SummaryJobs.retry_failed()` (admin route in Phase 11). | SUM-21, SUM-22. |
+| D10-6 | Accuracy guard on every summary before it is saved; a violation counts as a failed attempt: numbers must come from the session (answers, questions and the snapshot text; a decimal must match to 2 dp, an integer may be a rounded source number, dates exactly, integers ≤ 10 are counts), tables/views/procedures named must be in the session's `objects_used`, and no more than 5 consecutive result rows may be copied. NOT_DOCUMENTED requests, objects and files are filled from the log, not only from the model. | SUM-31 – SUM-34. The validation plan's SUM-31 lists answers only; questions are included because identifiers the user typed (agreement numbers) are not invented facts. |
+| D10-7 | Triggers: **end** (chat intent and `ChatService.end`, synchronous, same service); **new session** (`create_session` returns at once; `SummaryJobs` summarises the user's other sessions with uncovered turns on a thread pool); **idle** (`SESSION_IDLE_SUMMARY_MIN`, swept with the pending jobs every `SUMMARY_SWEEP_INTERVAL_S`); **context growth** stays a rolling `ContextSnapshot` written by the workflow (no final summary). Jobs are `status='pending'` rows, so `Services.start()` after a restart picks up queued or abandoned work once its lease has expired (SUM-23). | Plan §9.4 trigger table. |
+| D10-8 | Summary labels in the history list: `final` (done and covers the last turn), `pending` (pending or failed), `provisional` (only a snapshot, or a summary the session has since moved past), `none`. | plan_ui.md sidebar; SUM-06. |
+| D10-9 | The graph's end-of-session nodes call the same `SummaryService` through `Deps.summaries` (the graph's own summary writes were removed from `TurnStore`). `Workflow.run_turn/resume` take `on_step(node)` for the streaming API. | One summary path for chat and API; Phase 11 SSE progress. |
+| D10-10 | Covered here at service level: CM-01 – CM-04, CM-08, CM-30, CM-31, SUM-01, SUM-04 – SUM-09, SUM-20 – SUM-23, SUM-30 – SUM-34. Phase 11 repeats the API-facing parts through REST (404s, 409, `GET /messages`, `POST …/end`, admin retry). CM-32 (parallel sessions, nightly) is not run yet. | Phase 10 exit. |
+
+---
+
 ## 5. Open questions (for the Phase 0 checkpoint)
 
 1. **Python is not installed.** Which version should I target? 3.12 is recommended for wide wheel availability (`chromadb`, `pyodbc`, `pyarrow`). Install it via `winget install Python.Python.3.12`, then I create `.venv` in the repo.

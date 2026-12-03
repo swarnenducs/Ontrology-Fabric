@@ -124,6 +124,11 @@ class Settings(BaseSettings):
     CONTEXT_KEEP_TURNS: int = Field(4, ge=1)
     SESSION_IDLE_SUMMARY_MIN: int = Field(60, ge=0)  # 0 disables the idle trigger
     SUMMARY_MAX_ATTEMPTS: int = Field(3, ge=1)
+    SUMMARY_RETRY_BASE_S: float = Field(1.0, ge=0.0, le=60.0)  # backoff: base, 2*base, 4*base ...
+    SUMMARY_LEASE_S: int = Field(120, ge=5, le=3600)  # a crashed summariser frees the session after this
+    SUMMARY_JOB_WORKERS: int = Field(2, ge=1, le=16)
+    SUMMARY_SWEEP_INTERVAL_S: int = Field(60, ge=5)  # picks up pending jobs and idle sessions
+    SESSION_LOCK_TTL_S: int = Field(900, ge=30)  # longest a turn may hold its session (then the lock expires)
     SQL_MAX_ATTEMPTS: int = Field(3, ge=1)  # generation + corrections, shared by validation and DB errors
     CLARIFY_MAX_ROUNDS: int = Field(3, ge=1)  # clarification questions per turn before giving up
     ANSWER_PREVIEW_ROWS: int = Field(50, ge=1, le=1000)  # rows the answer prompt sees (plan.md §11)
