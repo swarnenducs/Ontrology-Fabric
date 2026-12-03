@@ -20,7 +20,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 AppEnv = Literal["local", "azure"]
-LLMProvider = Literal["openai", "azure_openai"]
+_PROVIDER_ID = r"^[a-z][a-z0-9_]*$"  # LangChain provider id, e.g. openai, azure_openai, anthropic
 FabricAuth = Literal["interactive", "service_principal"]
 ContextSqlAuth = Literal["interactive", "service_principal", "managed_identity"]
 
@@ -30,8 +30,8 @@ _KEY_ID = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 # Names of every setting whose value must never be shown (API-08, KEY-09).
 SECRET_SETTING_NAMES: frozenset[str] = frozenset(
     {
-        "OPENAI_API_KEY",
-        "AZURE_OPENAI_API_KEY",
+        "LLM_API_KEY",
+        "EMBED_API_KEY",
         "AZURE_CLIENT_SECRET",
         "JWT_DEV_SECRET",
         "ADMIN_API_KEY_HASHES",
@@ -60,20 +60,27 @@ class Settings(BaseSettings):
 
     # --- Always ---------------------------------------------------------------
     APP_ENV: AppEnv = "local"
-    LLM_PROVIDER: LLMProvider = "openai"
     QUERY_ROW_CAP: int = Field(500, ge=1, le=100_000)
     QUERY_TIMEOUT_S: int = Field(60, ge=1, le=3600)
 
-    # --- LLM: openai ------------------------------------------------------------
-    OPENAI_API_KEY: SecretStr | None = None
-    OPENAI_CHAT_MODEL: str | None = None
-    OPENAI_EMBED_MODEL: str = "text-embedding-3-small"
+    # --- LLM (any LangChain init_chat_model provider; src/llm/factory.py) -------------
+    # Provider ids are LangChain's: openai, azure_openai, anthropic, google_genai, mistralai, ollama, ...
+    # Each provider needs its integration package installed (langchain-openai is pinned).
+    LLM_PROVIDER: str = Field("openai", pattern=_PROVIDER_ID)
+    LLM_CHAT_MODEL: str | None = None  # model name; for azure_openai the deployment name
+    LLM_API_KEY: SecretStr | None = None  # empty: the provider's own env var / Entra (azure_openai)
+    LLM_TEMPERATURE: float | None = Field(0.0, ge=0.0, le=2.0)
+    LLM_TIMEOUT_S: int = Field(60, ge=1, le=600)
+    LLM_MAX_RETRIES: int = Field(2, ge=0, le=10)
 
-    # --- LLM: azure_openai ------------------------------------------------------
+    # --- Embeddings (LangChain init_embeddings provider; same model in every env, C12) --
+    EMBED_PROVIDER: str = Field("openai", pattern=_PROVIDER_ID)
+    EMBED_MODEL: str = "text-embedding-3-small"  # for azure_openai the deployment name
+    EMBED_API_KEY: SecretStr | None = None  # empty: LLM_API_KEY when the providers match
+
+    # --- azure_openai provider settings (chat and/or embeddings) ------------------------
     AZURE_OPENAI_ENDPOINT: str | None = None
-    AZURE_OPENAI_API_KEY: SecretStr | None = None  # optional when using Entra auth
-    AZURE_OPENAI_CHAT_DEPLOYMENT: str | None = None
-    AZURE_OPENAI_EMBED_DEPLOYMENT: str | None = None
+    AZURE_OPENAI_API_VERSION: str | None = None
 
     # --- azure only: Gold data (Fabric, read-only principal) ---------------------
     FABRIC_SQL_ENDPOINT: str | None = None
@@ -96,6 +103,7 @@ class Settings(BaseSettings):
     # --- Local files (both envs, plan.md §1.1) -------------------------------------
     ONTOLOGY_PATH: Path = Path("ontology/fabric_gold_ontology.yml")
     OVERLAYS_DIR: Path = Path("ontology/overlays")
+    ONTOLOGY_WAIVERS_PATH: Path = Path("ontology/waivers.yml")
     CHROMA_PATH: Path = Path("data/chroma_ontology_db")
     EXPORTS_DIR: Path = Path("data/exports")
     RESULTS_DIR: Path = Path("data/results")
@@ -165,10 +173,10 @@ class Settings(BaseSettings):
         else:
             problems.extend(self._azure_problems())
 
-        if self.LLM_PROVIDER == "azure_openai":
-            for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_CHAT_DEPLOYMENT", "AZURE_OPENAI_EMBED_DEPLOYMENT"):
+        if "azure_openai" in (self.LLM_PROVIDER, self.EMBED_PROVIDER):
+            for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_VERSION"):
                 if not getattr(self, name):
-                    problems.append(f"{name} is required when LLM_PROVIDER=azure_openai")
+                    problems.append(f"{name} is required when LLM_PROVIDER or EMBED_PROVIDER is azure_openai")
 
         if problems:
             raise ValueError("Invalid configuration:\n  - " + "\n  - ".join(problems))
@@ -189,8 +197,13 @@ class Settings(BaseSettings):
         for name in required:
             if not getattr(self, name):
                 p.append(f"{name} is required when APP_ENV=azure")
+        # Prompts and query results stay in the tenant in azure (plan.md §1.1). Locally any provider works.
         if self.LLM_PROVIDER != "azure_openai":
             p.append("LLM_PROVIDER must be 'azure_openai' when APP_ENV=azure (plan.md §1.1)")
+        if self.EMBED_PROVIDER != "azure_openai":
+            p.append("EMBED_PROVIDER must be 'azure_openai' when APP_ENV=azure (plan.md §1.1)")
+        if not self.LLM_CHAT_MODEL:
+            p.append("LLM_CHAT_MODEL (the Azure OpenAI chat deployment) is required when APP_ENV=azure")
         if not self.UI_REQUIRE_AUTH:
             p.append("UI_REQUIRE_AUTH must be true when APP_ENV=azure (plan_ui.md §7)")
         if self.JWT_DEV_SECRET is not None:
@@ -288,12 +301,19 @@ class Settings(BaseSettings):
         """Resolve a configured relative path against the project root."""
         return path if path.is_absolute() else PROJECT_ROOT / path
 
+    @field_validator("LLM_API_KEY", "EMBED_API_KEY", "AZURE_CLIENT_SECRET", mode="before")
+    @classmethod
+    def _empty_secret_is_unset(cls, v: object) -> object:
+        """``LLM_API_KEY=`` in .env means "not set" (fall back to the provider's own auth), not ''."""
+        return None if isinstance(v, str) and not v.strip() else v
+
     def public_view(self) -> dict[str, object]:
         """Settings safe to show to an admin (``/admin/config``): no secret values."""
         out: dict[str, object] = {}
         for name in type(self).model_fields:
             if name in SECRET_SETTING_NAMES:
-                out[name] = "***set***" if getattr(self, name) is not None else None
+                secret = getattr(self, name)
+                out[name] = "***set***" if secret is not None and secret.get_secret_value() else None
                 continue
             value = getattr(self, name)
             out[name] = str(value) if isinstance(value, Path) else value

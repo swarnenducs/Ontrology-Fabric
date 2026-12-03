@@ -87,9 +87,11 @@ def local_settings(tmp_path: Path, jwt_dev_secret: str, admin_key_current: Admin
 AZURE_EXAMPLE_VALUES: dict[str, object] = {
     "APP_ENV": "azure",
     "LLM_PROVIDER": "azure_openai",
+    "LLM_CHAT_MODEL": "chat-deployment",
+    "EMBED_PROVIDER": "azure_openai",
+    "EMBED_MODEL": "embed-deployment",
     "AZURE_OPENAI_ENDPOINT": "https://example-resource.openai.azure.com/",
-    "AZURE_OPENAI_CHAT_DEPLOYMENT": "chat-deployment",
-    "AZURE_OPENAI_EMBED_DEPLOYMENT": "embed-deployment",
+    "AZURE_OPENAI_API_VERSION": "2024-10-21",
     "FABRIC_SQL_ENDPOINT": "example.datawarehouse.fabric.microsoft.com",
     "FABRIC_DATABASE": "gold",
     "FABRIC_AUTH": "interactive",

@@ -1,0 +1,14 @@
+# Parameters and result sets per stored procedure, read from the workbook (plan.md §4.1).
+# EMPTY: Fabric_Tables_Definition.xlsx was not supplied, so every procedure is NOT_DOCUMENTED
+# for execution (waiver OI-03).
+#
+# Entry format (only procedures listed in the ontology's stored_procedures are accepted):
+#   procedures:
+#     dbo.usp_example:
+#       evidence: "<sheet>!<cell range>"
+#       parameters:
+#         - {name: AGREEMENT_NUM, type: varchar(10), direction: in}
+#       result_sets:
+#         - [{name: COLUMN_NAME, type: decimal(18,6)}]
+source: null
+procedures: {}

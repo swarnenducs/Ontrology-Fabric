@@ -1,0 +1,156 @@
+# Waivers for known ontology issues flagged by the integrity checks (src/ontology/integrity.py).
+#
+# Rules:
+#  - A waiver only acknowledges an issue in the supplied ontology; it never edits the ontology.
+#  - Each `matches` entry is (check, code, subject pattern). Patterns use fnmatch; prefer exact subjects.
+#    "*" is used only where the set is "every view/procedure until the workbook arrives".
+#  - A pattern that matches no finding is reported as STALE and fails the check: remove the waiver
+#    once the issue is fixed (e.g. when view_columns.yml is filled from the workbook).
+#  - Waivers cover ontology integrity only. They can never cover a security test (validation plan §E.2).
+#  - IDs follow docs/IMPLEMENTATION_NOTES.md §3 (OI-01..OI-08 = plan.md §13 #1..#8).
+waivers:
+  - id: OI-01
+    title: Example uses an undocumented view
+    description: >-
+      natural_language_examples[3] ("Are we pricing consistently by customer type?") maps to
+      dbo.vw_customer_type_price_consistency_agent, which is not in curated_views.
+    impact: The example would teach the model to use an object that may not exist.
+    handling: >-
+      The loader drops the example from Ontology.usable_examples (retrieval, prompts, eval). The question
+      itself is answered NOT_DOCUMENTED unless the view is added with workbook evidence.
+    matches:
+      - {check: object_references, code: undocumented_object, subject: dbo.vw_customer_type_price_consistency_agent}
+
+  - id: OI-02
+    title: Curated view columns are not documented
+    description: >-
+      curated_views give only a view name and purpose. Columns such as PRODUCT_FAMILY_NAME,
+      ACCOUNT_FAMILY_SHARE_PCT and PEER_CUSTOMER_COUNT appear only in examples and metric logic.
+      Fabric_Tables_Definition.xlsx was not supplied, so view_columns.yml is empty.
+    impact: No view can be queried safely; the validator would have no column allowlist for it.
+    handling: >-
+      Views stay in the object allowlist (for grounding) but have no columns, so the validator rejects any
+      view column and queries fall back to the documented base tables (C14), in local and azure alike.
+    matches:
+      - {check: overlay_coverage, code: view_columns_missing, subject: "*"}
+      - {check: referenced_columns, code: view_column_undocumented, subject: dbo.vw_account_family_peer_penetration_agent.*}
+      - {check: referenced_columns, code: view_column_undocumented, subject: peer_penetration_gap.PEER_CUSTOMER_COUNT}
+
+  - id: OI-03
+    title: Stored procedure signatures are not documented
+    description: >-
+      stored_procedures give only a name and purpose. The MarginAccretive inputs/outputs appear only in
+      natural_language_examples[4]. procedure_signatures.yml is empty (no workbook).
+    impact: No procedure can be called with documented parameters or read with documented result columns.
+    handling: Every procedure is NOT_DOCUMENTED for execution (Ontology.executable_procedures is empty).
+    matches:
+      - {check: overlay_coverage, code: procedure_signature_missing, subject: "*"}
+      - {check: referenced_columns, code: procedure_io_undocumented, subject: dbo.usp_CPQ_Prompt_MarginAccretive.*}
+
+  - id: OI-04
+    title: Near-duplicate and truncated compliance view names
+    description: >-
+      dbo.vw_AgentView_ComplianceShortfall_ByProduct and dbo.vw_agentview_compliance_shortfall_byproduct
+      differ only by case and underscores (no SQLite collision, but confusing for an LLM). Metric
+      agreement_compliance_percent also names dbo.vw_AgentView_ComplianceShortfall_PriceOffse, which looks
+      truncated and is not in curated_views.
+    impact: The model may pick the wrong view or reference a view that does not exist under that name.
+    handling: >-
+      Both documented views keep their exact case in the allowlist; neither is queryable (OI-02). The
+      PriceOffse name is not allowlisted. Confirm the exact names in Fabric.
+    matches:
+      - {check: name_collisions, code: near_duplicate_name, subject: dbo.vw_AgentView_ComplianceShortfall_ByProduct | dbo.vw_agentview_compliance_shortfall_byproduct}
+      - {check: object_references, code: undocumented_object, subject: dbo.vw_AgentView_ComplianceShortfall_PriceOffse}
+
+  - id: OI-05
+    title: Metric filter uses an aggregate in a row filter
+    description: >-
+      metrics.last_12_months_revenue.filter puts MAX(CLAIM_PRICING_DT) in a row filter, which cannot run in
+      a WHERE clause.
+    impact: Copying the filter literally produces invalid SQL.
+    handling: >-
+      Prompts and reference SQL use an anchor CTE (MAX(CLAIM_PRICING_DT) computed first). The SQL
+      validator (Phase 4) rejects aggregates in WHERE.
+    matches:
+      - {check: structure, code: aggregate_in_row_filter, subject: last_12_months_revenue}
+
+  - id: OI-06
+    title: Key type and length inconsistencies on documented joins
+    description: >-
+      PROD_NUM is varchar(180) in dim_product, varchar(50) in dim_product_cost_cogs and varchar(18) in
+      dim_price_list / fact_agreement_item / fact_claims. CLAIM_PLANT_ID varchar(4) joins
+      PROD_VALUATION_AREA varchar(50); PROD_ICC_CODE varchar(100) joins PROD_ID varchar(50).
+      AGREEMENT_NUM is bigint in dim_agreement_exception and varchar(10) elsewhere. (Also noted, not a
+      check: PROD_STANDARD_PRICE / PROD_MOVING_AVG_PRICE are varchar(50).)
+    impact: Joins may need TRIM / leading-zero / TRY_CAST normalization that the ontology does not specify.
+    handling: >-
+      No normalization is invented. Joins are generated as documented; the validator warns on key joins
+      across mismatched types (LOGICAL_KEYS rule) and the trace shows the documented types.
+    matches:
+      - {check: structure, code: key_length_mismatch, subject: AgreementItem.AGREEMENT_PROD_NUM = Product.PROD_NUM}
+      - {check: structure, code: key_length_mismatch, subject: Claim.CLAIM_PLANT_ID = ProductCost.PROD_VALUATION_AREA}
+      - {check: structure, code: key_length_mismatch, subject: Claim.CLAIM_PROD_NUM = Product.PROD_NUM}
+      - {check: structure, code: key_length_mismatch, subject: Claim.CLAIM_PROD_NUM = ProductCost.PROD_NUM}
+      - {check: structure, code: key_length_mismatch, subject: Product.PROD_ICC_CODE = MarketBenchmark.PROD_ID}
+      - {check: structure, code: key_length_mismatch, subject: Product.PROD_NUM = PriceList.PROD_NUM}
+      - {check: structure, code: key_length_mismatch, subject: Product.PROD_NUM = ProductCost.PROD_NUM}
+      - {check: structure, code: column_type_conflict, subject: AGREEMENT_NUM}
+
+  - id: OI-07
+    title: Product has IS_CURRENT but no default_filter
+    description: >-
+      Agreement, Customer and Membership declare default_filter IS_CURRENT = 'Y'; Product does not, so
+      claim-to-product joins can fan out across SCD history rows.
+    impact: Duplicated rows and inflated sums when joining Product without the filter.
+    handling: >-
+      IS_CURRENT = 'Y' on Product is applied through the documented rule CURRENT_DIMENSION_ROWS and the
+      canonical path customer_product_sales (both name Product). The ontology is not edited.
+    matches:
+      - {check: structure, code: scd_without_default_filter, subject: Product}
+
+  - id: OI-17
+    title: Key columns named without a datatype (C2)
+    description: >-
+      Thirteen primary/business key columns (e.g. CUSTOMER_KEY, PRODUCT_KEY, CLAIMS_KEY) are named in
+      primary_key / business_key but are not listed in attributes, so they have no documented type.
+    impact: They cannot be created in the mirror or allowlisted without inventing a datatype.
+    handling: Excluded from column_allowlist and the local mirror until the workbook documents them (C2).
+    matches:
+      - {check: structure, code: untyped_key_column, subject: AgreementItem.AGREEMENT_ITEM_KEY}
+      - {check: structure, code: untyped_key_column, subject: AgreementPartner.AGREEMENT_PARTNER_ID}
+      - {check: structure, code: untyped_key_column, subject: AgreementPartner.AGREEMENT_PARTNER_KEY}
+      - {check: structure, code: untyped_key_column, subject: Claim.CLAIMS_KEY}
+      - {check: structure, code: untyped_key_column, subject: Customer.CUSTOMER_KEY}
+      - {check: structure, code: untyped_key_column, subject: MarketBenchmark.CLARIVATE_USDRG_ID}
+      - {check: structure, code: untyped_key_column, subject: Membership.MEMBERSHIP_ID}
+      - {check: structure, code: untyped_key_column, subject: Membership.MEMBERSHIP_KEY}
+      - {check: structure, code: untyped_key_column, subject: PriceList.PRICE_LIST_ID}
+      - {check: structure, code: untyped_key_column, subject: PriceList.PRICE_LIST_KEY}
+      - {check: structure, code: untyped_key_column, subject: Product.PRODUCT_KEY}
+      - {check: structure, code: untyped_key_column, subject: ProductCost.PRODUCT_COST_KEY}
+      - {check: structure, code: untyped_key_column, subject: ProductCost.PROD_COST_ID}
+
+  - id: OI-18
+    title: Unquoted decimal/numeric types split by YAML flow syntax
+    description: >-
+      Attributes are written as flow mappings, e.g. {name: x, column: X, type: decimal(18,6)}. YAML splits
+      the unquoted value at the comma into type 'decimal(18' and a stray key '6)'. 23 attributes are
+      affected (every decimal(18,6) and numeric(10,0)).
+    impact: A plain YAML load gives wrong types and fails strict validation.
+    handling: >-
+      The loader rejoins exactly this pattern (stray key of the form 'N)' with a null value after an
+      unclosed type) before validation and reports each repair. Fix upstream by quoting the types.
+    matches:
+      - {check: structure, code: yaml_split_type, subject: "*"}
+
+  - id: OI-19
+    title: Metric names a view that is not in curated_views
+    description: >-
+      metrics.normalized_revenue.preferred_view is dbo.vw_customer_revenue; curated_views documents only
+      dbo.vw_customer_revenue_12m.
+    impact: The metric would point the model at an undocumented object.
+    handling: >-
+      The view is not allowlisted. normalized_revenue is answered NOT_DOCUMENTED for its view; its formula
+      text is still available as grounding. Confirm the exact view name in Fabric.
+    matches:
+      - {check: object_references, code: undocumented_object, subject: dbo.vw_customer_revenue}

@@ -1,0 +1,12 @@
+# Output columns per curated view, read from the workbook (plan.md §4.1).
+# EMPTY: Fabric_Tables_Definition.xlsx was not supplied, so no view columns are documented and
+# every curated view falls back to base tables (waiver OI-02).
+#
+# Entry format (only views listed in the ontology's curated_views are accepted):
+#   views:
+#     dbo.vw_example:
+#       evidence: "<sheet>!<cell range>"
+#       columns:
+#         - {name: COLUMN_NAME, type: varchar(10)}
+source: null
+views: {}

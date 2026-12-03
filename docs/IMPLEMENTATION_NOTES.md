@@ -83,7 +83,7 @@ Each item gives the conflict, the conservative choice taken, and whether you nee
 | 1 | Example uses undocumented view `vw_customer_type_price_consistency_agent` | **Yes** | `natural_language_examples[3].mapping.preferred_view`; not in any `curated_views` group | Waiver `OI-01`. The loader drops the example from retrieval and the eval. It stays in the YAML untouched. |
 | 2 | View columns undocumented | **Yes** | `curated_views` entries have only `view` + `purpose`. Columns such as `PRODUCT_FAMILY_NAME`, `ACCOUNT_FAMILY_SHARE_PCT`, `PEER_AVG_SHARE_PCT`, `SHARE_GAP_VS_PEERS`, `PENETRATION_FLAG`, `OPPORTUNITY_REVENUE_USD` appear only in example 3. | Waiver `OI-02`. Empty overlay, so view columns are blocked. |
 | 3 | Procedure signatures undocumented | **Yes** | `stored_procedures` entries are `procedure` + `purpose` only. MarginAccretive inputs/outputs appear only in example 5. | Waiver `OI-03`. All procedures are NOT_DOCUMENTED for execution (see §0). |
-| 4 | Case-only collision / truncation | **Partly. Corrected in Phase 1 by machine parse.** | `dbo.vw_AgentView_ComplianceShortfall_ByProduct` vs `dbo.vw_agentview_compliance_shortfall_byproduct` differ by **case and underscores**, so they do **not** collide in SQLite (the lowercase comparison finds 0 collisions across the 37 views). They are near-duplicate names, still confusing for an LLM. `dbo.vw_AgentView_ComplianceShortfall_PriceOffse` (also referenced by metric `agreement_compliance_percent`) still looks truncated. | Waiver `OI-04` (near-duplicate + truncation, not a collision). Both kept case-preserved in the allowlist. Integrity check #4 stays in place. Neither is mirrored. |
+| 4 | Case-only collision / truncation | **Partly. Corrected in Phase 1 by machine parse.** | `dbo.vw_AgentView_ComplianceShortfall_ByProduct` vs `dbo.vw_agentview_compliance_shortfall_byproduct` differ by **case and underscores**, so they do **not** collide in SQLite (the lowercase comparison finds 0 collisions across the 37 views). They are near-duplicate names, still confusing for an LLM. `dbo.vw_AgentView_ComplianceShortfall_PriceOffse` looks truncated and, **corrected in Phase 2**, is **not in `curated_views` at all**: only metric `agreement_compliance_percent` names it. | Waiver `OI-04` (near-duplicate + undocumented truncated name, not a collision). The two documented views are kept case-preserved in the allowlist; PriceOffse is not allowlisted. Integrity check #4 stays in place. Neither is mirrored. |
 | 5 | Non-executable metric filter | **Yes** | `metrics.last_12_months_revenue.filter` contains `MAX(CLAIM_PRICING_DT)` in a row filter | Waiver `OI-05`. The prompt and reference SQL use an anchor CTE. The validator's "aggregate in WHERE" hard error catches a literal copy. |
 | 6 | Key type inconsistencies | **Yes** | `AGREEMENT_NUM` bigint (exception) vs varchar(10). `PROD_NUM` varchar(180) product / (50) cost / (18) price list; `AGREEMENT_PROD_NUM` & `CLAIM_PROD_NUM` varchar(18). `PROD_STANDARD_PRICE`, `PROD_MOVING_AVG_PRICE` varchar(50). Also `CLAIM_ORIGINAL_AGREEMENT` varchar(30). | Waiver `OI-06`. The validator warns on mismatched key joins. No normalization is invented. |
 | 7 | Product has no `default_filter` | **Yes, partly mitigated** | `Product` has `IS_CURRENT` but no `default_filter`. **However**, canonical path `customer_product_sales` documents `Product.IS_CURRENT = 'Y'`, and rule `CURRENT_DIMENSION_ROWS` names product explicitly. | Waiver `OI-07`: apply `IS_CURRENT='Y'` on Product via the documented rule/path. The ontology itself is not edited. |
@@ -102,7 +102,15 @@ Each item gives the conflict, the conservative choice taken, and whether you nee
 | OI-15 | `dbo.VW_CLAIMS_12_MONTHS` is the only upper-case view name. | Case preserved; no collision. |
 | OI-16 | Example 1 (`"agreement price for each product"`) has no `group_by` / agreement filter; golden Q1 adds `agreement 0000012345`. | No conflict; the agreement filter is a user-supplied literal. |
 
-All of OI-01…OI-07 and OI-09…OI-14 go into `ontology/waivers.yml` in Phase 2, if the integrity checks flag them. Per validation §E.2, no waiver can cover a security test.
+**Found by the Phase 2 integrity checks (new):**
+
+| ID | Finding | Handling |
+|---|---|---|
+| OI-17 | The 13 untyped key columns of C2, now flagged by the `untyped_key_column` check. | Waiver `OI-17`, one exact subject per column. |
+| OI-18 | **YAML defect:** attributes are flow mappings with unquoted types, so `{…, type: decimal(18,6)}` parses as `type: 'decimal(18'` plus a stray key `'6)'`. 23 attributes (every `decimal(18,6)` and `numeric(10,0)`) are affected; a plain `yaml.safe_load` gives wrong types. | The loader rejoins exactly this pattern before validation and reports each repair (waiver `OI-18`). The fix upstream is to quote the types; the waiver then goes stale and must be removed. |
+| OI-19 | Metric `normalized_revenue.preferred_view` is `dbo.vw_customer_revenue`, which is not in `curated_views` (only `dbo.vw_customer_revenue_12m` is). | Waiver `OI-19`. Not allowlisted; confirm the name in Fabric. |
+
+Phase 2 outcome: `ontology/waivers.yml` holds OI-01…OI-07 and OI-17…OI-19 (114 findings, all waived, 0 stale). OI-08 needs no waiver (no check flags it: it is expected NOT_DOCUMENTED behaviour). OI-09…OI-16 are handled by the models and the parser, and no check flags them. Per validation §E.2, no waiver can cover a security test: the waiver schema accepts only the six ontology check names.
 
 ---
 
@@ -114,6 +122,7 @@ Exact pins: `requirements.txt` (direct runtime), `requirements-dev.txt` (test to
 |---|---|---|---|
 | langgraph | 1.2.25 (checkpoint 4.3.2, checkpoint-sqlite 3.1.3) | `BaseCheckpointSaver` has `get_tuple`, `list(config, *, filter, before, limit)`, `put(config, checkpoint, metadata, new_versions)`, `put_writes(config, writes, task_id, task_path='')`, async variants, `delete_thread`, `get_next_version`. `interrupt(value, *, response_schema=None)`. `Command(graph, update, resume, goto)`. `SqliteSaver(conn, *, serde)` + `from_conn_string`. | `MSSQLCheckpointSaver` (Phase 6) must implement `put_writes(..., task_path)` and `delete_thread` (useful for retention, RES-04). |
 | langchain-core / -openai | 1.8.5 / 1.8.5 | `RemoveMessage(id=...)` | As planned. |
+| langchain | 1.5.2 (added after Phase 2) | `init_chat_model(model, *, model_provider, configurable_fields, config_prefix, **kwargs)` (30 built-in providers); `init_embeddings(model, *, provider, **kwargs)` (10 providers incl. openai, azure_openai, google_genai, mistralai, ollama, bedrock, cohere). Missing integration package → `ImportError`. | `src/llm/factory.py` (D2b-1). |
 | fastmcp | **4.2.6** (mcp 2.3.0) | `FastMCP.tool(name_or_fn, *, name, version, title, description, ...)`; `fastmcp.Client` exists | The plan says ≥ 2.10; 4.x is the current major. Phase 8 re-checks the tool and testing APIs before coding. |
 | gradio | 6.33.0 (gradio_client 2.7.2) | `gr.Sidebar`, `gr.DownloadButton` exist. `gr.ChatMessage(content, role, metadata, options)`. **`gr.Chatbot` has no `type=` parameter** (messages format only). `gr.mount_gradio_app(app, blocks, path, ..., auth_dependency, allowed_paths, ...)`. `Blocks.queue(..., default_concurrency_limit)`. | Don't pass `type="messages"`. `auth_dependency` on the mount is useful for azure identity (Phase 12). |
 | sqlglot | 30.37.0 | `TOP (5)` → `LIMIT 5`; `ISNULL` → `COALESCE`; `NULLIF` kept. **`DATEADD(MONTH,-12,x)` → `DATE(x, '-12 MONTH', 'floor')`** (with a warning). **`TRY_CAST` → plain `CAST`** (loses NULL-on-failure; warning). **`PERCENTILE_CONT … WITHIN GROUP` passes through unchanged**, though SQLite cannot run it. | Phase 4 `dialect.py` must detect `PERCENTILE_CONT` and return `LOCAL_UNSUPPORTED`, check the `DATEADD` output on the mirror, and add a custom `TRY_CAST` transform. |
@@ -139,6 +148,36 @@ Exact pins: `requirements.txt` (direct runtime), `requirements-dev.txt` (test to
 | D1-9 | A static test enforces rule 3: no `src/` module except `src/config.py` references `APP_ENV`. | Execution rule 3. |
 
 **Incident (fixed):** editing files with Windows PowerShell 5.1 `Get-Content`/`Set-Content` read UTF-8 as cp1252 and garbled non-ASCII characters in `Plan/execution_prompt.md`, `.env.example` and `src/config.py`. They were repaired (only the garbled runs re-decoded, BOMs removed), and a repo-wide search finds no remaining garbled sequences. From now on, edits go through the Edit tool or Python only.
+
+---
+
+## 4b. Phase 2 decisions
+
+| ID | Decision | Why |
+|---|---|---|
+| D2-1 | `ontology/fabric_gold_ontology.yml` is generated (header + the verbatim yaml block) and committed. `extract_ontology_yaml.py --check` and test NL-07 fail if it drifts from the `.md`. | One source of truth; no hand edits to the YAML. |
+| D2-2 | Every model forbids unknown keys. | A misspelled or new ontology key fails loudly instead of being ignored. |
+| D2-3 | Beyond the four §4.2 checks, the integrity module adds checks that surface the §13 issues mechanically: `structure` (untyped keys, SCD without default filter, aggregates in row filters, key type/length mismatches on documented joins, duplicate names, YAML split types) and `overlay_coverage` (views without columns, procedures without signatures, overlay/mirror entries naming undocumented objects, mirror completeness). | The prompt says waivers cover issues "a check flags"; without these checks most §13 issues would be invisible. |
+| D2-4 | Waivers match `(check, code, subject)` with fnmatch; exact subjects are used except for "every view/procedure until the workbook arrives" and the OI-18 repair. A pattern matching nothing is **stale** and fails the load. | Waivers cannot silently cover new issues, and they must be removed when the issue is fixed. |
+| D2-5 | `load_ontology` raises `OntologyIntegrityError` on any unwaived finding or stale waiver (startup fails loudly); `enforce=False` returns the report for tooling and tests. | plan §4.2 "fail loudly". |
+| D2-6 | Overlays may only describe objects already documented in the ontology; an overlay entry for anything else is a finding and is never allowlisted. | Overlays carry workbook evidence for documented objects; they are not a way to add objects. |
+| D2-7 | `extract_workbook_overlays.py`: no workbook → empty overlays (existing files kept unless `--force`). Workbook present → lists the sheets/headers and exits 2 **without writing**, because its layout has not been seen. | No parser is guessed against an unseen layout (evidence policy). |
+| D2-8 | `local_mirror.yml` is hand-written: the 11 entity tables, no views. | It is configuration, not workbook evidence. |
+| D2-9 | Examples whose view/procedure is undocumented are dropped from `Ontology.usable_examples` (OI-01). Join alternatives after the first `join_conditions` entry are non-default edges; `optional_sales_org_condition` is kept separately and never applied by default. | OI-01, OI-09, OI-10. |
+| D2-10 | Added setting `ONTOLOGY_WAIVERS_PATH` (default `ontology/waivers.yml`). | Keeps every path in `Settings`. |
+
+---
+
+## 4c. Provider-agnostic LLM (user request after Phase 2)
+
+| ID | Decision | Why |
+|---|---|---|
+| D2b-1 | The LLM factory `src/llm/factory.py` builds chat models with LangChain `init_chat_model` and embeddings with `init_embeddings` (`langchain==1.5.2`, verified). Switching provider = editing `.env` only. | User request: switch freely between providers. |
+| D2b-2 | Settings renamed from OpenAI-specific to generic: `LLM_PROVIDER` (any LangChain provider id), `LLM_CHAT_MODEL`, `LLM_API_KEY`, `LLM_TEMPERATURE`, `LLM_TIMEOUT_S`, `LLM_MAX_RETRIES`, `EMBED_PROVIDER`, `EMBED_MODEL`, `EMBED_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION`. Removed: `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, `OPENAI_EMBED_MODEL`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_EMBED_DEPLOYMENT` (deviation from plan §3 names). For `azure_openai` the model names are deployment names; without an API key it uses Entra ID. | One set of names for every provider. |
+| D2b-3 | **Kept:** `APP_ENV=azure` still requires `azure_openai` for chat and embeddings (plan §1.1: prompts and query results stay in the tenant). Any provider is allowed locally. | Conservative; lift only on your instruction. |
+| D2b-4 | An embedding key is reused from `LLM_API_KEY` only when the providers match; a key is never sent to another provider. Empty secret values in `.env` mean "unset". | Avoid leaking one provider's key to another. |
+| D2b-5 | `real_llm` tests are excluded from the default run (`-m "not real_llm"` in pytest.ini); run them with `pytest -m real_llm`. Smoke test `tests/e2e/test_llm_smoke.py` passed with `openai` / `gpt-4.1-mini` and with `gpt-5.5` (both accept `temperature=0`) / `text-embedding-3-small`. | Default runs stay offline and free. |
+| D2b-6 | Local `.env` created (git-ignored): `LLM_PROVIDER=openai`, `LLM_CHAT_MODEL=gpt-5.5` (user's choice; verified to accept `temperature=0`), a generated `JWT_DEV_SECRET`. The key was pasted in chat: **rotate it**. | — |
 
 ---
 

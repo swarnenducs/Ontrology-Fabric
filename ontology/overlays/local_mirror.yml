@@ -1,0 +1,18 @@
+# Objects that exist in the local SQLite mirror (data/gold_dbo.sqlite, attached as schema "dbo").
+# All 11 documented entity tables are mirrored (C1), with their typed attributes only (C2).
+# Views are mirrored only when view_columns.yml documents their columns: none today (no workbook).
+# ml_pricing.* views are never mirrored: the mirror attaches only "dbo" (OI-14).
+schema: dbo
+tables:
+  - dbo.dim_agreement_exception
+  - dbo.dim_agreement_header
+  - dbo.dim_agreement_partner
+  - dbo.dim_customer
+  - dbo.dim_membership
+  - dbo.dim_product
+  - dbo.dim_product_cost_cogs
+  - dbo.dim_price_list
+  - dbo.fact_agreement_item
+  - dbo.fact_claims
+  - dbo.gld_clarivate_usdrg_summary
+views: []
