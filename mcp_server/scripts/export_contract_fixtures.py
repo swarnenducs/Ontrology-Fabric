@@ -11,10 +11,13 @@ Files written:
 * ``grounding_contexts.json``: question -> ``GroundingContext.to_prompt_yaml()`` (lexical retrieval, no
   embeddings, so it is deterministic and needs no API key)
 * ``ontology_terms.json``: semantic-rule ids, entity columns, condition codes and schema objects
+* ``mcp_tools.json``: every tool's name, description, annotations and input/output JSON schema, as an MCP
+  client sees them (the server runs in process; nothing is executed)
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -23,8 +26,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from fastmcp import Client  # noqa: E402
+
+from fabric_mcp.config import Settings  # noqa: E402
 from fabric_mcp.ontology.loader import Ontology, get_ontology  # noqa: E402
 from fabric_mcp.ontology.retriever import Retriever  # noqa: E402
+from fabric_mcp.server import create_server  # noqa: E402
 
 QUESTIONS = {
     "Q1": "What is the agreement price for each product on agreement 0000012345?",
@@ -45,10 +52,25 @@ def ontology_terms(onto: Ontology) -> dict[str, list[str]]:
     }
 
 
+def mcp_tools(onto: Ontology) -> dict[str, dict]:
+    settings = Settings(_env_file=None, APP_ENV="local")
+    server = create_server(settings, onto=onto, retriever=Retriever(onto), auth=None)
+
+    async def listed() -> list:
+        async with Client(server) as client:
+            return await client.list_tools()
+
+    return {t.name: {"description": t.description,
+                     "annotations": t.annotations.model_dump(by_alias=True, exclude_none=True) if t.annotations else {},
+                     "input_schema": t.input_schema, "output_schema": t.output_schema}
+            for t in asyncio.run(listed())}
+
+
 def render(onto: Ontology) -> dict[str, str]:
     return {name: json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
             for name, data in (("grounding_contexts.json", grounding_contexts(onto)),
-                               ("ontology_terms.json", ontology_terms(onto)))}
+                               ("ontology_terms.json", ontology_terms(onto)),
+                               ("mcp_tools.json", mcp_tools(onto)))}
 
 
 def main(argv: list[str] | None = None) -> int:

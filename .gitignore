@@ -43,7 +43,7 @@ mcp_server/ontology/source/*
 
 # Test / eval outputs
 eval/reports/
-reports/
+/reports/
 
 # Editors / OS
 .vscode/

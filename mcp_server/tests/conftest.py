@@ -25,7 +25,7 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def local_settings(tmp_path: Path) -> Settings:
     """APP_ENV=local with fresh output folders per test."""
-    return Settings(_env_file=None, APP_ENV="local", EXPORTS_DIR=tmp_path / "exports", CHROMA_PATH=tmp_path / "chroma")
+    return Settings(_env_file=None, APP_ENV="local", CHROMA_PATH=tmp_path / "chroma")
 
 
 AZURE_EXAMPLE_VALUES: dict[str, object] = {
@@ -38,11 +38,14 @@ AZURE_EXAMPLE_VALUES: dict[str, object] = {
     "FABRIC_DATABASE": "gold",
     "FABRIC_AUTH": "interactive",
     "AZURE_TENANT_ID": TEST_TENANT_ID,
+    "MCP_HOST": "0.0.0.0",
+    "MCP_AUTH_TENANT_ID": TEST_TENANT_ID,
+    "MCP_AUTH_AUDIENCE": "api://fabric-gold-mcp-test",
+    "MCP_ALLOWED_CLIENT_IDS": "api-client-id",
 }
 
 
 @pytest.fixture
 def azure_settings(tmp_path: Path) -> Settings:
     """APP_ENV=azure with example values. Never connects to anything."""
-    return Settings(_env_file=None, **AZURE_EXAMPLE_VALUES, EXPORTS_DIR=tmp_path / "exports",
-                    CHROMA_PATH=tmp_path / "chroma")
+    return Settings(_env_file=None, **AZURE_EXAMPLE_VALUES, CHROMA_PATH=tmp_path / "chroma")
