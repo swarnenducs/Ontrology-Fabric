@@ -80,6 +80,7 @@ def local_settings(tmp_path: Path, jwt_dev_secret: str, admin_key_current: Admin
         CONTEXT_DB_PATH=tmp_path / "context_store.sqlite",
         CHECKPOINT_DB_PATH=tmp_path / "checkpoints.sqlite",
         RESULTS_DIR=tmp_path / "results",
+        EXPORTS_DIR=tmp_path / "exports",
     )
 
 
@@ -90,6 +91,7 @@ AZURE_EXAMPLE_VALUES: dict[str, object] = {
     "AZURE_OPENAI_ENDPOINT": "https://example-resource.openai.azure.com/",
     "AZURE_OPENAI_API_VERSION": "2024-10-21",
     "MCP_SERVER_URL": "https://mcp.example.internal/mcp",
+    "MCP_AUTH_SCOPE": "api://fabric-gold-mcp-test/.default",
     "CONTEXT_SQL_SERVER": "example.database.windows.net",
     "CONTEXT_SQL_DATABASE": "context",
     "CONTEXT_SQL_AUTH": "managed_identity",
@@ -106,6 +108,7 @@ def azure_settings(tmp_path: Path, admin_key_current: AdminKey) -> Settings:
         **AZURE_EXAMPLE_VALUES,
         ADMIN_API_KEY_HASHES=admin_key_current.config_entry,
         RESULTS_DIR=tmp_path / "results",
+        EXPORTS_DIR=tmp_path / "exports",
     )
 
 

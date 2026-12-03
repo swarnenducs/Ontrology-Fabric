@@ -48,6 +48,7 @@ def test_azure_example_values(azure_settings: Settings) -> None:
         ({"JWT_DEV_SECRET": "x" * 40}, "JWT_DEV_SECRET must not be set"),
         ({"CONTEXT_SQL_AUTH": "service_principal"}, "AZURE_CLIENT_SECRET is required"),
         ({"MCP_SERVER_URL": "http://mcp.example.internal/mcp"}, "MCP_SERVER_URL must use https"),
+        ({"MCP_AUTH_SCOPE": None}, "MCP_AUTH_SCOPE .* is required when APP_ENV=azure"),
     ],
 )
 def test_azure_requires_its_keys(override: dict, message: str, admin_key_current) -> None:

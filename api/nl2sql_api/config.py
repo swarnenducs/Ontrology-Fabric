@@ -82,6 +82,8 @@ class Settings(BaseSettings):
 
     # --- MCP server (ontology, retrieval, SQL, Gold data, reports) --------------------
     MCP_SERVER_URL: str = "http://127.0.0.1:8001/mcp"
+    MCP_TIMEOUT_S: int = Field(120, ge=1, le=3600)  # per tool call (report rendering is the slowest)
+    MCP_AUTH_SCOPE: str | None = None  # azure: Entra scope of the MCP server, e.g. api://<mcp-app-id>/.default
 
     # --- azure only: context store (Azure SQL Database, read/write principal) ----
     AZURE_CLIENT_ID: str | None = None  # service principal (when CONTEXT_CLIENT_ID is empty)
@@ -99,7 +101,8 @@ class Settings(BaseSettings):
     CHECKPOINT_DB_PATH: Path = Path("data/checkpoints.sqlite")
 
     # --- Local files (both envs) -------------------------------------------------------
-    RESULTS_DIR: Path = Path("data/results")
+    RESULTS_DIR: Path = Path("data/results")  # full (capped) query results, one JSON file per request
+    EXPORTS_DIR: Path = Path("data/exports")  # generated PPTX/PDF files, served by the owner-checked route
 
     # --- API auth (plan.md §11a) -----------------------------------------------------
     JWT_DEV_SECRET: SecretStr | None = None  # local only; HS256
@@ -121,7 +124,9 @@ class Settings(BaseSettings):
     CONTEXT_KEEP_TURNS: int = Field(4, ge=1)
     SESSION_IDLE_SUMMARY_MIN: int = Field(60, ge=0)  # 0 disables the idle trigger
     SUMMARY_MAX_ATTEMPTS: int = Field(3, ge=1)
-    SQL_MAX_ATTEMPTS: int = Field(3, ge=1)
+    SQL_MAX_ATTEMPTS: int = Field(3, ge=1)  # generation + corrections, shared by validation and DB errors
+    CLARIFY_MAX_ROUNDS: int = Field(3, ge=1)  # clarification questions per turn before giving up
+    ANSWER_PREVIEW_ROWS: int = Field(50, ge=1, le=1000)  # rows the answer prompt sees (plan.md §11)
 
     _admin_keys: tuple[AdminKeyHash, ...] = PrivateAttr(default=())
 
@@ -187,6 +192,8 @@ class Settings(BaseSettings):
             p.append("LLM_CHAT_MODEL (the Azure OpenAI chat deployment) is required when APP_ENV=azure")
         if not self.MCP_SERVER_URL.startswith("https://"):
             p.append("MCP_SERVER_URL must use https when APP_ENV=azure")
+        if not self.MCP_AUTH_SCOPE:
+            p.append("MCP_AUTH_SCOPE (Entra scope of the MCP server) is required when APP_ENV=azure")
         if self.JWT_DEV_SECRET is not None:
             # Only RS256 Entra tokens are accepted in azure (JWT-10); a dev secret must not exist there.
             p.append("JWT_DEV_SECRET must not be set when APP_ENV=azure")
