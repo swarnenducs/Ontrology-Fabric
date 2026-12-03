@@ -105,7 +105,7 @@ class ChatService:
         state = self._state(user_id, session_id)
         with self.sessions() as db:
             last = db.scalar(select(func.max(ContextSnapshot.created_at)).where(ContextSnapshot.session_id == session_id))
-        return {"context_tokens": int(state.get("context_tokens") or 0), "budget_tokens": self.s.CONTEXT_MAX_TOKENS,
+        return {"context_tokens": self.workflow.window_tokens(state), "budget_tokens": self.s.CONTEXT_MAX_TOKENS,
                 "compact_at_tokens": self.s.compact_at_tokens, "compaction_count": int(state.get("compaction_count") or 0),
                 "compaction_failed": bool(state.get("compaction_failed")), "last_snapshot_at": last}
 

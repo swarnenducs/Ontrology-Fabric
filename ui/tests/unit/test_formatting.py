@@ -1,0 +1,87 @@
+"""API payloads -> chat messages, details tabs, history labels and the context meter (plan_ui.md §5, §6)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from nl2sql_ui import formatting as fmt
+
+pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
+NOW = datetime(2026, 12, 3, 15, 0, tzinfo=timezone.utc)
+
+
+def test_progress_message_is_collapsible_and_marks_steps() -> None:
+    running = fmt.progress_message(["Reading", "Grounding"], done=False)
+    assert running["metadata"] == {"title": "Working…", "status": "pending"}
+    assert running["content"] == "✓ Reading\n… Grounding"
+    done = fmt.progress_message(["Reading", "Grounding"], done=True)
+    assert done["metadata"]["status"] == "done" and done["content"] == "✓ Reading\n✓ Grounding"
+
+
+@pytest.mark.parametrize("event, data, expected", [
+    ("answer", {"answer": "3 products.", "files": []}, "3 products."),
+    ("answer", {"answer": "Ready.", "files": [{"file_id": "x"}]}, "Downloads"),
+    ("clarification", {"question": {"question": "Which price?", "options": ["a", "b"]}}, "Choose one of the options"),
+    ("not_documented", {"message": "NOT_DOCUMENTED: churn rate"}, "isn't documented in the Gold Layer ontology: churn"),
+    ("error", {"message": "UNAVAILABLE_LOCALLY: needs Fabric"}, "Available only in the Azure environment"),
+    ("error", {"message": "The data service is down."}, "Try rephrasing"),
+])
+def test_terminal_messages(event: str, data: dict, expected: str) -> None:
+    msg = fmt.terminal_message(event, data)
+    assert msg["role"] == "assistant" and expected in msg["content"]
+
+
+def test_not_documented_has_no_prefix_and_says_it_was_logged() -> None:
+    msg = fmt.terminal_message("not_documented", {"message": "NOT_DOCUMENTED: churn rate"})
+    assert "NOT_DOCUMENTED:" not in msg["content"] and "logged for the data team" in msg["content"]
+
+
+def test_trace_markdown() -> None:
+    md = fmt.trace_markdown({"objects": ["dbo.fact_agreement_item"], "metrics": ["m"], "formulas": ["SUM(x)"],
+                             "filters": ["CONDITION_TYPE = 'ZBPR'"], "as_of": "2026-10-19", "row_count": 3,
+                             "truncated": True, "data_mode": "local_mirror"}, "local")
+    for part in ("`dbo.fact_agreement_item`", "SUM(x)", "ZBPR", "as of **2026-10-19**", "3 row(s)", "row cap reached",
+                 "local mirror (synthetic)", "environment: LOCAL"):
+        assert part in md
+    assert fmt.trace_markdown(None, "local").startswith("_No grounding trace")
+
+
+def test_results_note() -> None:
+    assert fmt.results_note({"shown": 3, "row_count": 3}) == "Showing 3 of 3 row(s)."
+    assert "row cap" in fmt.results_note({"shown": 500, "row_count": 500, "truncated": True})
+
+
+def test_history_groups_and_labels() -> None:
+    items = [{"session_id": "a", "title": "Revenue by agreement", "last_activity_at": NOW.isoformat(),
+              "summary_label": "final"},
+             {"session_id": "b", "title": "x" * 80, "last_activity_at": (NOW - timedelta(days=3)).isoformat(),
+              "summary_label": "pending"},
+             {"session_id": "c", "title": None, "last_activity_at": (NOW - timedelta(days=30)).isoformat(),
+              "summary_label": "provisional"}]
+    choices = fmt.history_choices(items, NOW)
+    assert choices[0] == ("Today · Revenue by agreement ✓", "a")
+    assert choices[1][0].startswith("This week · xxx") and choices[1][0].endswith("… ⏳")
+    assert choices[2] == ("Older · Untitled session ◐", "c")
+
+
+def test_session_card() -> None:
+    md = fmt.session_card({"title": "T", "summary_label": "final", "turns": 2, "summary_text": "Looked at prices.",
+                           "objects_used": ["dbo.fact_agreement_item"],
+                           "files": [{"format": "pdf", "file_id": "12345678-aaaa"}]})
+    assert "Final summary · 2 turn(s)" in md and "Looked at prices." in md
+    assert "`dbo.fact_agreement_item`" in md and "PDF (12345678)" in md
+
+
+def test_thread_messages_for_resume() -> None:
+    out = fmt.thread_messages({"running_summary": "Earlier: prices.", "messages": [
+        {"id": "r1:q", "role": "user", "text": "Q", "request_id": "r1"},
+        {"id": "r1:a", "role": "assistant", "text": "A", "request_id": "r1"}]})
+    assert out[0]["metadata"]["title"].startswith("Earlier") and out[1:] == [
+        {"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"}]
+
+
+def test_context_meter() -> None:
+    assert fmt.context_meter(None) == "Context: no session yet"
+    text = fmt.context_meter({"context_tokens": 4000, "budget_tokens": 16000, "compaction_count": 2})
+    assert "25%" in text and "4,000 / 16,000 tokens" in text and "2 compaction(s)" in text

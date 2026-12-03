@@ -20,6 +20,7 @@ from langgraph.types import Command
 
 from nl2sql_api.config import Settings
 from nl2sql_api.graph import nodes as n
+from nl2sql_api.graph.context import history_tokens
 from nl2sql_api.graph.nodes import Deps, Nodes
 from nl2sql_api.graph.state import GraphState
 
@@ -105,6 +106,11 @@ class Workflow:
                on_step: Callable[[str], None] | None = None) -> TurnOutcome:
         return self._run(Command(resume={"answer": answer}), session_id, user_id, on_step)
 
+    def window_tokens(self, state: dict[str, Any]) -> int:
+        """What the next turn will carry: the running summary and the messages kept now, this turn included.
+        (The state's ``context_tokens`` is measured at the start of a turn, for the compaction decision.)"""
+        return history_tokens(self.deps.counter, state.get("running_summary"), state.get("messages", []))
+
     def _run(self, payload: Any, session_id: str, user_id: str, on_step: Callable[[str], None] | None) -> TurnOutcome:
         """``on_step(node)`` is called after each node (progress for the streaming API)."""
         config = self.config(session_id, user_id)
@@ -117,11 +123,11 @@ class Workflow:
         state = snap.values
         if snap.interrupts:
             return TurnOutcome(request_id=state["request_id"], status="needs_input", answer=None,
-                               question=snap.interrupts[0].value, context_tokens=state.get("context_tokens"))
+                               question=snap.interrupts[0].value, context_tokens=self.window_tokens(state))
         files = [f for f in state.get("files", []) if f.get("turn") == state["request_id"]]
         return TurnOutcome(request_id=state["request_id"], status=state.get("status") or "failed",
                            answer=state.get("answer"), trace=state.get("grounding_trace"), files=files,
-                           context_tokens=state.get("context_tokens"))
+                           context_tokens=self.window_tokens(state))
 
 
 def workflow_from_settings(settings: Settings, *, llm=None, mcp=None, summaries=None) -> Workflow:

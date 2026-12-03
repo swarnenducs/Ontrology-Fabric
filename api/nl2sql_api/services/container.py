@@ -26,7 +26,14 @@ class Services:
     eval_runner: EvalRunner | None = None
 
     def start(self) -> None:
-        """Pick up summary jobs left by a previous process, then keep sweeping (SUM-08, SUM-23)."""
+        """Pick up summary jobs left by a previous process, then keep sweeping (SUM-08, SUM-23).
+
+        An unmigrated context store stops startup here with the fix ("run `alembic upgrade head`"), not with
+        the sweep's SQL error."""
+        from nl2sql_api.db.migrate import check_schema_current
+
+        with self.admin.sessions() as db:
+            check_schema_current(db.get_bind())
         self.jobs.sweep()
         self.jobs.start()
 

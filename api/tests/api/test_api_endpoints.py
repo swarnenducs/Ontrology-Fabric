@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from nl2sql_api.config import SECRET_SETTING_NAMES
 from nl2sql_api.db.session_models import AnswerFeedback, ContextSnapshot
+from nl2sql_api.graph.context import text_of
 from nl2sql_api.graph.mcp_gateway import McpError
 from nl2sql_api.graph.workflow import Workflow
 from nl2sql_api.rest.openapi_snapshot import SNAPSHOT, current_spec, render
@@ -114,6 +115,7 @@ def test_api03_answer_stream(api: ApiKit) -> None:
     assert answer["trace"]["objects"]
     assert dict(events)["done"] == {"request_id": "req-1", "status": "answered",
                                     "context_tokens": dict(events)["done"]["context_tokens"]}
+    assert dict(events)["done"]["context_tokens"] > 0  # the first turn's question and answer count already
 
 
 def test_api03_clarification_and_not_documented_and_error(make) -> None:
@@ -235,6 +237,26 @@ def test_cm30_concurrent_requests_one_wins(api: ApiKit) -> None:
         api.kit.services.workflow.run_turn = real
 
 
+# ---------------------------------------------------------------------- results (UI Results tab)
+def test_results_of_an_answer(api: ApiKit) -> None:
+    sid = api.new_session()
+    rid = api.ask(sid, Q1)["request_id"]
+    body = api.client.get(f"/v1/sessions/{sid}/results/{rid}", params={"limit": 2}, headers=api.user()).json()
+    assert body["columns"] == ["AGREEMENT_PROD_NUM", "AGREEMENT_DERIVED_EA_AMOUNT"]
+    assert body["shown"] == len(body["rows"]) == 2 and body["row_count"] == 3 and body["truncated"] is False
+    assert body["sql"] and body["data_mode"] == "local_mirror" and body["as_of"]
+    full = api.client.get(f"/v1/sessions/{sid}/results/{rid}", headers=api.user()).json()
+    assert full["shown"] == 3
+    assert_error(api.client.get(f"/v1/sessions/{sid}/results/nope", headers=api.user()), 404, "not_found")
+    assert_error(api.client.get(f"/v1/sessions/{sid}/results/{rid}", headers=api.user("user_b")), 404, "not_found")
+    assert_error(api.client.get(f"/v1/sessions/{sid}/results/{rid}", params={"limit": 0}, headers=api.user()), 422,
+                 "validation_error")
+    nd = api.new_session()
+    api.kit.mcp.script("resolve_ontology", resolve_ok(status="not_documented", not_documented=["churn rate"]))
+    nd_rid = api.ask(nd, "Show churn rate by sales rep")["request_id"]
+    assert_error(api.client.get(f"/v1/sessions/{nd}/results/{nd_rid}", headers=api.user()), 404, "not_found")
+
+
 # ---------------------------------------------------------------------- API-05
 def test_api05_context_matches_the_state(make) -> None:
     api = make(CONTEXT_MAX_TOKENS=400, CONTEXT_KEEP_TURNS=1)
@@ -243,7 +265,10 @@ def test_api05_context_matches_the_state(make) -> None:
         api.ask(sid, f"{Q1} variant {i} " + "rows " * 120)  # "rows" is one token
     body = api.client.get(f"/v1/sessions/{sid}/context", headers=api.user()).json()
     state = api.kit.workflow.graph.get_state(Workflow.config(sid, "user_a")).values
-    assert body["context_tokens"] == state["context_tokens"] > 0
+    # the meter shows the window the next turn carries (summary + kept messages, the last turn included);
+    # the state's context_tokens is the start-of-turn figure the compaction decision used
+    reference = api.kit.workflow.deps.counter.history(state.get("running_summary"), (text_of(m) for m in state["messages"]))
+    assert body["context_tokens"] == reference > state["context_tokens"] > 0
     assert body["compaction_count"] == state.get("compaction_count", 0) >= 1
     assert body["budget_tokens"] == 400 and body["compact_at_tokens"] == api.kit.settings.compact_at_tokens
     with api.kit.store.sessions() as db:
@@ -449,7 +474,7 @@ def test_api10_openapi_lists_every_planned_route() -> None:
     paths = {(m.upper(), p) for p, ops in current_spec()["paths"].items() for m in ops}
     planned = {
         ("GET", "/v1/me"), ("POST", "/v1/sessions"), ("GET", "/v1/sessions"), ("GET", "/v1/sessions/{session_id}"),
-        ("GET", "/v1/sessions/{session_id}/messages"), ("POST", "/v1/sessions/{session_id}/messages"),
+        ("GET", "/v1/sessions/{session_id}/messages"), ("GET", "/v1/sessions/{session_id}/results/{request_id}"), ("POST", "/v1/sessions/{session_id}/messages"),
         ("POST", "/v1/sessions/{session_id}/resume"), ("GET", "/v1/sessions/{session_id}/context"),
         ("POST", "/v1/sessions/{session_id}/end"), ("POST", "/v1/sessions/{session_id}/exports"),
         ("GET", "/v1/exports/{file_id}"), ("POST", "/v1/sessions/{session_id}/feedback"),
@@ -461,3 +486,5 @@ def test_api10_openapi_lists_every_planned_route() -> None:
         ("GET", "/health"), ("GET", "/ready"), ("POST", "/auth/dev-token"),
     }
     assert paths == planned
+    events = current_spec()["x-sse-events"]  # the streamed events' schemas, for the UI's contract tests
+    assert set(events) == {"progress", "clarification", "answer", "not_documented", "error", "done"}

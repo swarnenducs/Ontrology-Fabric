@@ -19,6 +19,8 @@ from typing import Any
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
+from pydantic.json_schema import models_json_schema
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -42,7 +44,7 @@ from nl2sql_api.rest.errors import (
     request_id,
     validation_error_handler,
 )
-from nl2sql_api.rest.schemas import DevTokenIn, DevTokenOut, StatusOut
+from nl2sql_api.rest.schemas import EVENT_MODELS, DevTokenIn, DevTokenOut, StatusOut
 from nl2sql_api.services.admin_service import NotFound
 from nl2sql_api.services.chat_service import NothingToResume, SessionBusy
 from nl2sql_api.services.container import Services
@@ -187,6 +189,23 @@ def create_app(settings: Settings, services: Services | None = None, *, jwks: Jw
             """local only: an HS256 token for ``user_id`` (and optionally the Admin role)."""
             return DevTokenOut(access_token=issue_dev_token(settings, body.user_id, list(body.roles), body.ttl_s),
                                expires_in=body.ttl_s)
+
+    def openapi_with_events() -> dict[str, Any]:
+        """The OpenAPI document plus ``x-sse-events``: the JSON schema of every streamed event's ``data``
+        (the UI's contract for ``POST /messages`` and ``/resume``)."""
+        if app.openapi_schema is None:
+            spec = get_openapi(title=app.title, version=app.version, routes=app.routes)
+            _, defs = models_json_schema([(m, "serialization") for m in EVENT_MODELS.values()],
+                                         ref_template="#/components/schemas/{model}")
+            schemas = spec.setdefault("components", {}).setdefault("schemas", {})
+            for name, schema in defs.get("$defs", {}).items():
+                schemas.setdefault(name, schema)
+            spec["x-sse-events"] = {event: {"$ref": f"#/components/schemas/{model.__name__}"}
+                                    for event, model in EVENT_MODELS.items()}
+            app.openapi_schema = spec
+        return app.openapi_schema
+
+    app.openapi = openapi_with_events  # type: ignore[method-assign]
 
     # ------------------------------------------------------------------ docs (SEC-07)
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(docs_access)])

@@ -1,0 +1,168 @@
+"""API payloads -> what Gradio shows (plan_ui.md §5, §6). Pure functions, no Gradio and no network, so they are
+unit-tested on their own. Chat messages are Gradio's messages format: ``{"role", "content", "metadata"}``.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+LOCAL_ONLY_MARKERS = ("UNAVAILABLE_LOCALLY", "LOCAL_UNSUPPORTED")
+COMPACTION_NOTE = "Earlier turns were summarized to keep the conversation within limits."
+SIGN_IN_AGAIN = "Your sign-in has expired. Please sign in again."
+LABEL_ICONS = {"final": "✓", "provisional": "◐", "pending": "⏳", "none": "·"}
+LABEL_TEXT = {"final": "Final summary", "provisional": "Provisional summary (the session continued or is still open)",
+              "pending": "Summary pending", "none": "No summary yet"}
+EXAMPLE_QUESTIONS = [  # plan.md §12 golden questions 1-8 and 13
+    "What is the agreement price for each product on agreement 0000012345?",
+    "What was revenue in the last 12 months by agreement and product?",
+    "Which end customers are covered by agreement 0000012345?",
+    "Gross margin % by franchise for the last 12 months",
+    "How deep are discounts vs list by customer and product?",
+    "Compare our product ASP with competitor ASP",
+    "What are the rebate and admin fee on agreement 0000012345?",
+    "Which contracts expire next quarter?",
+    "What does ZBGP mean?",
+]
+
+
+def user_message(text: str) -> dict[str, Any]:
+    return {"role": "user", "content": text}
+
+
+def progress_message(labels: list[str], done: bool) -> dict[str, Any]:
+    """One collapsible message listing the steps of the turn (Gradio ``metadata`` title + status)."""
+    body = "\n".join(f"{'✓' if done or i < len(labels) - 1 else '…'} {label}" for i, label in enumerate(labels))
+    return {"role": "assistant", "content": body or "…",
+            "metadata": {"title": "Steps" if done else "Working…", "status": "done" if done else "pending"}}
+
+
+def terminal_message(event: str, data: dict[str, Any]) -> dict[str, Any]:
+    """The assistant's reply for the event that ends a turn (plan_ui.md §5.2)."""
+    if event == "answer":
+        text = data.get("answer") or ""
+        if data.get("files"):
+            text += "\n\nThe files are in the **Downloads** tab."
+        return {"role": "assistant", "content": text}
+    if event == "clarification":
+        q = data.get("question") or {}
+        text = q.get("question") or "Could you clarify?"
+        if q.get("options"):
+            text += "\n\nChoose one of the options below, or type your own answer."
+        return {"role": "assistant", "content": text}
+    if event == "not_documented":
+        reason = (data.get("message") or "").removeprefix("NOT_DOCUMENTED:").strip()
+        return {"role": "assistant", "content": (
+            f"ℹ️ **Not documented.** This isn't documented in the Gold Layer ontology: {reason}\n\n"
+            "It has been logged for the data team."), "metadata": {"title": "Not documented"}}
+    message = data.get("message") or "The question could not be answered."
+    if any(m in message for m in LOCAL_ONLY_MARKERS):
+        return {"role": "assistant", "content": f"ℹ️ **Available only in the Azure environment.** {message}",
+                "metadata": {"title": "Not available locally"}}
+    return {"role": "assistant", "content": f"⚠️ **The question could not be answered.** {message}\n\n"
+                                            "Try rephrasing it, or name the measure and the filter you mean.",
+            "metadata": {"title": "Could not answer"}}
+
+
+def error_message(message: str) -> dict[str, Any]:
+    return {"role": "assistant", "content": f"⚠️ {message}", "metadata": {"title": "Problem"}}
+
+
+def clarify_options(data: dict[str, Any]) -> list[str]:
+    return [str(o) for o in ((data.get("question") or {}).get("options") or [])]
+
+
+# ------------------------------------------------------------------------------------ details tabs
+def trace_markdown(trace: dict[str, Any] | None, environment: str) -> str:
+    if not trace:
+        return "_No grounding trace for this reply._"
+    lines = ["### What this answer is based on"]
+
+    def block(title: str, items: list[str]) -> None:
+        if items:
+            lines.append(f"**{title}**")
+            lines.extend(f"- `{i}`" if title in ("Objects", "Joins") else f"- {i}" for i in items)
+
+    block("Objects", trace.get("objects") or [])
+    block("Metrics", trace.get("metrics") or [])
+    block("Formulas", trace.get("formulas") or [])
+    block("Filters and rules", trace.get("filters") or [])
+    block("Joins", trace.get("joins") or [])
+    block("Caveats", trace.get("caveats") or [])
+    facts = [f"as of **{trace['as_of']}**" if trace.get("as_of") else None,
+             f"{trace['row_count']} row(s)" if trace.get("row_count") is not None else None,
+             "row cap reached" if trace.get("truncated") else None,
+             f"data: {'local mirror (synthetic)' if trace.get('data_mode') == 'local_mirror' else 'Fabric Gold'}"
+             if trace.get("data_mode") else None, f"environment: {environment.upper()}"]
+    lines.append(" · ".join(f for f in facts if f))
+    return "\n".join(lines)
+
+
+def results_note(result: dict[str, Any]) -> str:
+    shown, total = result.get("shown", 0), result.get("row_count", 0)
+    note = f"Showing {shown} of {total} row(s)."
+    if result.get("truncated"):
+        note += " The query hit the row cap; the export files contain every returned row."
+    return note
+
+
+# ------------------------------------------------------------------------------------ history
+def _parse(ts: str | datetime) -> datetime:
+    dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def group_of(ts: str | datetime, now: datetime) -> str:
+    dt = _parse(ts)
+    if dt.date() == now.date():
+        return "Today"
+    if now - dt < timedelta(days=7):
+        return "This week"
+    return "Older"
+
+
+def history_choices(items: list[dict[str, Any]], now: datetime | None = None) -> list[tuple[str, str]]:
+    """Sidebar entries (label, session_id), newest first, labelled with their group and summary state."""
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for s in items:
+        title = (s.get("title") or "Untitled session").strip()
+        title = title if len(title) <= 48 else title[:47] + "…"
+        icon = LABEL_ICONS.get(s.get("summary_label", "none"), "·")
+        out.append((f"{group_of(s['last_activity_at'], now)} · {title} {icon}", s["session_id"]))
+    return out
+
+
+def session_card(detail: dict[str, Any]) -> str:
+    """The 'Selected session' card: summary (final or provisional), objects used, files."""
+    label = detail.get("summary_label", "none")
+    lines = [f"#### {detail.get('title') or 'Untitled session'}",
+             f"{LABEL_ICONS.get(label, '·')} {LABEL_TEXT.get(label, label)} · {detail.get('turns', 0)} turn(s)"]
+    if detail.get("summary_text"):
+        lines += ["", detail["summary_text"]]
+    if detail.get("objects_used"):
+        lines += ["", "**Objects used:** " + ", ".join(f"`{o}`" for o in detail["objects_used"])]
+    if detail.get("files"):
+        lines += ["", "**Files:** " + ", ".join(f"{f['format'].upper()} ({f['file_id'][:8]})" for f in detail["files"])]
+    return "\n".join(lines)
+
+
+def thread_messages(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """``GET /messages`` -> chatbot messages for Resume (compacted turns shown as one summary note)."""
+    out: list[dict[str, Any]] = []
+    if body.get("running_summary"):
+        out.append({"role": "assistant", "content": body["running_summary"],
+                    "metadata": {"title": "Earlier in this session (summarized)"}})
+    out += [{"role": m["role"], "content": m["text"]} for m in body.get("messages", [])]
+    return out
+
+
+def context_meter(ctx: dict[str, Any] | None) -> str:
+    if not ctx:
+        return "Context: no session yet"
+    used, budget = int(ctx.get("context_tokens") or 0), int(ctx.get("budget_tokens") or 1)
+    pct = min(100, round(100 * used / budget))
+    bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
+    text = f"Context {bar} {pct}% · {used:,} / {budget:,} tokens"
+    if ctx.get("compaction_count"):
+        text += f" · {ctx['compaction_count']} compaction(s)"
+    return text

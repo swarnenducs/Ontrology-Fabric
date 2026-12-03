@@ -375,6 +375,19 @@ def test_sum23_pending_job_is_picked_up_after_a_restart(make) -> None:
     assert row.status == "done" and row.trigger == "new_session"
 
 
+
+def test_start_refuses_an_unmigrated_context_store(kit) -> None:
+    from nl2sql_api.db.migrate import SchemaNotCurrentError, downgrade, upgrade
+
+    with kit.store.sessions() as db:
+        engine = db.get_bind()
+    downgrade(engine, "0001")
+    try:
+        with pytest.raises(SchemaNotCurrentError, match="alembic upgrade head"):
+            kit.services.start()
+    finally:
+        upgrade(engine)
+
 # ---------------------------------------------------------------------- accuracy (SUM-31 – SUM-34)
 
 

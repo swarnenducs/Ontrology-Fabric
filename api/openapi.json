@@ -138,6 +138,62 @@
         "title": "AdminSessionOut",
         "type": "object"
       },
+      "AnswerEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "answered",
+              "exported",
+              "summarized"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Trace"
+          }
+        },
+        "required": [
+          "request_id",
+          "status",
+          "answer"
+        ],
+        "title": "AnswerEvent",
+        "type": "object"
+      },
       "BacklogOut": {
         "additionalProperties": false,
         "properties": {
@@ -270,6 +326,24 @@
           "status"
         ],
         "title": "BacklogPatchIn",
+        "type": "object"
+      },
+      "ClarificationEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "$ref": "#/components/schemas/PendingQuestion"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "question"
+        ],
+        "title": "ClarificationEvent",
         "type": "object"
       },
       "ConfigOut": {
@@ -420,6 +494,75 @@
           "expires_in"
         ],
         "title": "DevTokenOut",
+        "type": "object"
+      },
+      "DoneEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "context_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Tokens"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "status"
+        ],
+        "title": "DoneEvent",
+        "type": "object"
+      },
+      "ErrorEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ErrorEvent",
         "type": "object"
       },
       "EvalOut": {
@@ -846,6 +989,32 @@
         "title": "MessagesOut",
         "type": "object"
       },
+      "NotDocumentedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "message"
+        ],
+        "title": "NotDocumentedEvent",
+        "type": "object"
+      },
       "OntologyOut": {
         "additionalProperties": false,
         "properties": {
@@ -989,6 +1158,25 @@
         "title": "PendingQuestion",
         "type": "object"
       },
+      "ProgressEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "label"
+        ],
+        "title": "ProgressEvent",
+        "type": "object"
+      },
       "PurgeOut": {
         "additionalProperties": false,
         "properties": {
@@ -1072,6 +1260,105 @@
           "action"
         ],
         "title": "ReindexOut",
+        "type": "object"
+      },
+      "ResultOut": {
+        "additionalProperties": false,
+        "description": "The stored rows of one answer (the full result is capped by the MCP server; ``shown`` <= ``limit``).",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local_mirror",
+                  "fabric"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "data_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Through"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "shown": {
+            "title": "Shown",
+            "type": "integer"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated",
+          "shown",
+          "sql",
+          "as_of",
+          "data_through",
+          "data_mode"
+        ],
+        "title": "ResultOut",
         "type": "object"
       },
       "ResumeIn": {
@@ -2499,6 +2786,70 @@
         ]
       }
     },
+    "/v1/sessions/{session_id}/results/{request_id}": {
+      "get": {
+        "description": "The rows behind one answer (the UI's Results tab).",
+        "operationId": "get_result_v1_sessions__session_id__results__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Result",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
     "/v1/sessions/{session_id}/resume": {
       "post": {
         "operationId": "resume_v1_sessions__session_id__resume_post",
@@ -2550,6 +2901,26 @@
           "v1"
         ]
       }
+    }
+  },
+  "x-sse-events": {
+    "answer": {
+      "$ref": "#/components/schemas/AnswerEvent"
+    },
+    "clarification": {
+      "$ref": "#/components/schemas/ClarificationEvent"
+    },
+    "done": {
+      "$ref": "#/components/schemas/DoneEvent"
+    },
+    "error": {
+      "$ref": "#/components/schemas/ErrorEvent"
+    },
+    "not_documented": {
+      "$ref": "#/components/schemas/NotDocumentedEvent"
+    },
+    "progress": {
+      "$ref": "#/components/schemas/ProgressEvent"
     }
   }
 }

@@ -170,6 +170,21 @@ class ExportOut(_Out):
     files: list[FileOut]
 
 
+class ResultOut(_Out):
+    """The stored rows of one answer (the full result is capped by the MCP server; ``shown`` <= ``limit``)."""
+
+    request_id: str
+    columns: list[str]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool  # the query hit the server's row cap
+    shown: int
+    sql: str | None
+    as_of: str | None
+    data_through: str | None
+    data_mode: Literal["local_mirror", "fabric"] | None
+
+
 class FeedbackIn(_In):
     request_id: str = Field(pattern=_ID)
     rating: Literal[1, -1]

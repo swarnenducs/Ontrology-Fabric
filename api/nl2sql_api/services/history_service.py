@@ -177,6 +177,30 @@ class HistoryService:
             db.expunge(row)
             return row
 
+    def result(self, user_id: str, session_id: str, request_id: str, limit: int) -> dict[str, Any]:
+        """``GET /results/{request_id}``: the stored (capped) rows of one answered turn, first ``limit`` rows,
+        for the UI's Results tab. Unknown turn, a turn without rows or a purged result: ``SessionNotFound``."""
+        from nl2sql_api.graph.results import ResultStore, ResultStoreError
+
+        with self.sessions() as db:
+            self.owned(db, user_id, session_id)
+            turn = db.scalars(select(ChatSessionLog).where(ChatSessionLog.session_id == session_id,
+                                                          ChatSessionLog.request_id == request_id)).first()
+            ref = turn.result_ref if turn is not None else None
+            sql, as_of = (turn.generated_sql, turn.as_of_date) if turn is not None else (None, None)
+        if not ref:
+            raise SessionNotFound(request_id)
+        try:
+            stored = ResultStore(self.s.resolve(self.s.RESULTS_DIR)).load(ref)
+        except ResultStoreError as exc:
+            raise SessionNotFound(request_id) from exc
+        rows = list(stored.get("rows") or [])
+        return {"request_id": request_id, "columns": list(stored.get("columns") or []), "rows": rows[:limit],
+                "row_count": int(stored.get("row_count") or len(rows)), "truncated": bool(stored.get("truncated")),
+                "shown": min(limit, len(rows)), "sql": stored.get("sql") or sql,
+                "as_of": stored.get("as_of") or (as_of.isoformat() if as_of else None),
+                "data_through": stored.get("data_through"), "data_mode": stored.get("data_mode")}
+
     def export_file(self, user_id: str, file_id: str) -> tuple[Path, ExportFile]:
         """The file behind ``/v1/exports/{file_id}``: owner-checked, never a client-supplied path (SEC-08)."""
         with self.sessions() as db:

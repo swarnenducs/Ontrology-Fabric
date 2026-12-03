@@ -33,6 +33,7 @@ from nl2sql_api.rest.schemas import (
     MessagesOut,
     NotDocumentedEvent,
     ProgressEvent,
+    ResultOut,
     ResumeIn,
     SessionCreateIn,
     SessionDetail,
@@ -206,6 +207,13 @@ def resume(session_id: str, body: ResumeIn, user: Principal = Depends(current_us
         raise
     return stream_turn(lambda on_step: svc.workflow.resume(session_id, user.user_id, body.answer, on_step=on_step),
                        lambda: svc.chat.release(session_id, token), pending.get("request_id"))
+
+
+@router.get("/sessions/{session_id}/results/{request_id}", response_model=ResultOut)
+def get_result(session_id: str, request_id: str, limit: int = Query(500, ge=1, le=1000),
+               user: Principal = Depends(current_user), svc: Services = Depends(services)) -> ResultOut:
+    """The rows behind one answer (the UI's Results tab)."""
+    return ResultOut.model_validate(svc.history.result(user.user_id, session_id, request_id, limit))
 
 
 @router.get("/sessions/{session_id}/context", response_model=ContextOut)
