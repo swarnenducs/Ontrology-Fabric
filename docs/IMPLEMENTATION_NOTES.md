@@ -181,6 +181,19 @@ Exact pins: `requirements.txt` (direct runtime), `requirements-dev.txt` (test to
 
 ---
 
+## 4d. Phase 3 decisions (local mirror & synthetic data)
+
+| ID | Decision | Why |
+|---|---|---|
+| D3-1 | DDL is generated from the ontology by `src/sql/mirror_schema.py` (shared with Phase 4): the tables in `local_mirror.yml`, attributes in document order, typed attributes only (C2). varchar/date → TEXT (dates ISO), int/bigint → INTEGER, decimal/numeric → NUMERIC. No PK/FK constraints (none are documented). Tables are created unqualified and the engine attaches the file as `dbo`. | plan §5.1; the mirror cannot drift from the ontology. |
+| D3-2 | Data is anchored to `--as-of` (default today): the latest `CLAIM_PRICING_DT` is exactly `as_of − 45 days`, claims span 18 months before it, and the expiring/expired agreements and new launches are relative to it. The same `--as-of` gives byte-identical tables; counts + SHA-256 per table are written to `data/gold_dbo.meta.json` (git-ignored). | plan §5.2 asks for both "deterministic" and "~45 days before today"; a fixed anchor makes both true. |
+| D3-3 | Only documented code values carry meaning: posting status `'2'`, category `'C'`, deletion `'X'`, IS_CURRENT `'Y'/'N'`, condition types. Undocumented coded columns get opaque placeholders (`R`/`Q`, `P1..P3`, `MT01`, `T1..T3`, `S1`, opaque non-posted status `'1'`, opaque category `'A'`, plus many NULL categories to exercise `ISNULL`). | Evidence policy; OI-08. |
+| D3-4 | All names are fictional ("Purchasing Group 07", "Manufacturer C", "Franchise Beta"); the ontology's company name is not used. Faker supplies only addresses and surnames. | Avoid real organizations in synthetic data. |
+| D3-5 | Golden-question fixtures are built in: agreement `0000012345` (Q1, extra claim weight), one `BASE LEVEL 6` agreement, 6 agreements expiring next calendar quarter (Q8), SKU `…12345` (Q10), deleted ZBRP rows with a different value on some agreements (Q7), trade orgs as customer records (enrichment join), ICC codes for ~60% of SKUs, all present in the benchmark (Q6), claim plants that always have cost rows (Q4). | So the Phase 13 eval has something to find. |
+| D3-6 | Interpretations of undocumented details (choose-once, change freely): `PROD_FISCAL_PERIOD` = year and `PROD_CURRENT_PERIOD` = month (ordering by both gives "latest"); `ZBRP AGREEMENT_AMOUNT` = percent × 10; `CLAIM_NET_PRICE` per UOM; `CLAIM_SUB_TOTAL_1` = qty × list; `CLAIM_TOTAL_AMOUNT` = subtotal 2. These are synthetic choices, never stated as facts in prompts. | The ontology documents the columns but not these value conventions. |
+
+---
+
 ## 5. Open questions (for the Phase 0 checkpoint)
 
 1. **Python is not installed.** Which version should I target? 3.12 is recommended for wide wheel availability (`chromadb`, `pyodbc`, `pyarrow`). Install it via `winget install Python.Python.3.12`, then I create `.venv` in the repo.

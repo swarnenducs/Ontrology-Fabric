@@ -23,6 +23,8 @@ env/
 # Generated data (never commit)
 data/*.sqlite
 data/*.sqlite-*
+data/*.sqlite.tmp
+data/*.meta.json
 data/chroma_ontology_db/
 data/exports/
 data/results/
