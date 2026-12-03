@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 build/
 dist/
 
@@ -16,6 +18,22 @@ env/
 # Secrets
 .env
 .env.*
+!.env.example
+
+# Generated data (never commit)
+data/*.sqlite
+data/*.sqlite-*
+data/chroma_ontology_db/
+data/exports/
+data/results/
+
+# Confidential evidence sources
+ontology/source/*
+!ontology/source/.gitkeep
+
+# Test / eval outputs
+eval/reports/
+reports/
 
 # Editors / OS
 .vscode/

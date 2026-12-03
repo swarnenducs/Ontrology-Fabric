@@ -1,0 +1,27 @@
+# Direct runtime dependencies (plan.md §3 + plan_ui.md §2). Exact pins live in requirements.txt.
+langgraph>=1.0.0
+langgraph-checkpoint-sqlite>=3.0.0
+alembic>=1.13.0
+langchain-openai>=0.3.0
+langchain-core>=0.3.0
+fastmcp>=2.10.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pyjwt[crypto]>=2.9.0
+httpx>=0.27.0
+tiktoken>=0.7.0
+pyarrow>=17.0.0
+chromadb>=0.6.0
+sqlalchemy>=2.0.35
+pyodbc>=5.1.0
+azure-identity>=1.17.0
+sqlglot>=25.0.0
+pyyaml>=6.0.2
+pydantic>=2.10.0
+pydantic-settings>=2.4.0
+openpyxl>=3.1.5
+python-pptx>=1.0.2
+reportlab>=4.2.5
+faker>=33.0.0
+python-dotenv>=1.0.1
+gradio>=6.0,<7.0

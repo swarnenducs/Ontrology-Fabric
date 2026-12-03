@@ -9,7 +9,7 @@ Plan of record for the Fabric Gold Layer NL-to-SQL Assistant. Written in Phase 0
 | `plan.md` | `Plan/plan_v1.md` (titled "plan-NL-SQL.md", Revision 2.0) | Present, renamed |
 | `plan_ui.md` | `Plan/plan_ui.md` | Present |
 | `validation_plan.md` | `Plan/validation_plan.md` | Present |
-| `Fabric_Gold_Layer_Enterprise_Ontology.md` | `Ontology/Fabric_Gold_Layer_Enterprise_Ontology (1) (1).md` | Present, odd filename |
+| `Fabric_Gold_Layer_Enterprise_Ontology.md` | `ontology/Fabric_Gold_Layer_Enterprise_Ontology (1) (1).md` (folder renamed from `Ontology/` in Phase 1, C16) | Present, odd filename |
 | `Fabric_Tables_Definition.xlsx` | — | **Absent** |
 | Execution prompt | `Plan/execution_prompt.md` | Present |
 
@@ -22,9 +22,9 @@ Throughout these notes, "plan" means `Plan/plan_v1.md`, cited by its section num
 - Overlays may only be filled from workbook evidence. Nothing is filled by hand.
 
 **Environment found on this machine (2026-12-03):**
-- Git 2.56.1. **No Python interpreter installed** (only the Windows Store alias). **No Docker.** No Node.
-- Consequences: Phase 1 cannot start until Python is installed (see Questions). The CM-05 MSSQL leg (Phase 6) will be marked `env_azure`/unverified unless Docker becomes available.
-- The ontology YAML could **not** be machine-parsed in Phase 0 (no parser available). It was checked by a full manual read, and its structure is consistent (see §3). Machine parsing is the first step of Phase 1/2 (`scripts/extract_ontology_yaml.py` + `yaml.safe_load`).
+- Git 2.56.1. **No Docker.** No Node. Python was missing in Phase 0. **Phase 1 installed Python 3.12.10** (winget, user scope) and created `.venv`.
+- Consequences: the CM-05 MSSQL leg (Phase 6) will be marked `env_azure`/unverified unless Docker becomes available.
+- **YAML parse (Phase 1, `yaml.safe_load`): valid.** One fenced block; 16 top-level keys; 11 entities, 8 condition types, 12 relationships, 4 canonical join paths, 23 metrics, 37 curated views, 10 procedures, 14 semantic rules, 5 examples, 5 documented gaps. Confirms C1 (11 tables), OI-01 (undocumented example view) and OI-09 (`join_conditions` list), and **corrects OI-04** (see §3).
 
 ---
 
@@ -71,6 +71,7 @@ Each item gives the conflict, the conservative choice taken, and whether you nee
 | C12 | Local LLM default `LLM_PROVIDER=openai` (plan §1.1) versus the rule that embeddings must be the same model in both envs. | plan §1.1 | Allowed: same model name `text-embedding-3-small` on either provider. The Chroma index records provider + model in collection metadata, and the retriever refuses to query on a mismatch. | No |
 | C13 | The `azure` UI identity reads the Easy Auth token store, while plan §11a requires an access token for the **API audience**. | plan_ui §7; plan §11a | Implement as specified (forward the Easy Auth access token for the API audience). Not verifiable locally; marked `env_azure`. | No |
 | C14 | Golden Q5/Q8 expect curated views in `azure` but base-table fallbacks in `local`. With **no workbook**, views have no documented columns, so even `azure` must fall back to base tables. | plan §12; C-workbook | `azure` also uses base tables until `view_columns.yml` is filled. The eval's expected objects become env- and overlay-dependent. NL-08 parity will hold trivially for now. | Note |
+| C16 | Input folder `Ontology/` vs plan §2 `ontology/`: a case-only clash (one folder on Windows, two on Linux). | repo; plan §2 | Renamed to `ontology/` in Phase 1 (D1-1). | No |
 | C15 | Golden Q5 local fallback ("ZBIP list vs realized ASP") and Q8 ("header `AGREEMENT_VALID_TO_DT` + IS_CURRENT") use the documented metrics `discount_percent_vs_list` and the `Agreement` attributes. Both are documented, so no conflict. "Next quarter" is computed from `GETDATE()`, the same semantics as the view's purpose text. | plan §12; ontology | OK as written. | No |
 
 ---
@@ -82,7 +83,7 @@ Each item gives the conflict, the conservative choice taken, and whether you nee
 | 1 | Example uses undocumented view `vw_customer_type_price_consistency_agent` | **Yes** | `natural_language_examples[3].mapping.preferred_view`; not in any `curated_views` group | Waiver `OI-01`. The loader drops the example from retrieval and the eval. It stays in the YAML untouched. |
 | 2 | View columns undocumented | **Yes** | `curated_views` entries have only `view` + `purpose`. Columns such as `PRODUCT_FAMILY_NAME`, `ACCOUNT_FAMILY_SHARE_PCT`, `PEER_AVG_SHARE_PCT`, `SHARE_GAP_VS_PEERS`, `PENETRATION_FLAG`, `OPPORTUNITY_REVENUE_USD` appear only in example 3. | Waiver `OI-02`. Empty overlay, so view columns are blocked. |
 | 3 | Procedure signatures undocumented | **Yes** | `stored_procedures` entries are `procedure` + `purpose` only. MarginAccretive inputs/outputs appear only in example 5. | Waiver `OI-03`. All procedures are NOT_DOCUMENTED for execution (see §0). |
-| 4 | Case-only collision / truncation | **Yes** | `dbo.vw_AgentView_ComplianceShortfall_ByProduct` vs `dbo.vw_agentview_compliance_shortfall_byproduct`; `dbo.vw_AgentView_ComplianceShortfall_PriceOffse` (also referenced by metric `agreement_compliance_percent`) | Waiver `OI-04`. Both kept case-preserved in the allowlist; the mirror check flags the collision. Neither is mirrored. |
+| 4 | Case-only collision / truncation | **Partly. Corrected in Phase 1 by machine parse.** | `dbo.vw_AgentView_ComplianceShortfall_ByProduct` vs `dbo.vw_agentview_compliance_shortfall_byproduct` differ by **case and underscores**, so they do **not** collide in SQLite (the lowercase comparison finds 0 collisions across the 37 views). They are near-duplicate names, still confusing for an LLM. `dbo.vw_AgentView_ComplianceShortfall_PriceOffse` (also referenced by metric `agreement_compliance_percent`) still looks truncated. | Waiver `OI-04` (near-duplicate + truncation, not a collision). Both kept case-preserved in the allowlist. Integrity check #4 stays in place. Neither is mirrored. |
 | 5 | Non-executable metric filter | **Yes** | `metrics.last_12_months_revenue.filter` contains `MAX(CLAIM_PRICING_DT)` in a row filter | Waiver `OI-05`. The prompt and reference SQL use an anchor CTE. The validator's "aggregate in WHERE" hard error catches a literal copy. |
 | 6 | Key type inconsistencies | **Yes** | `AGREEMENT_NUM` bigint (exception) vs varchar(10). `PROD_NUM` varchar(180) product / (50) cost / (18) price list; `AGREEMENT_PROD_NUM` & `CLAIM_PROD_NUM` varchar(18). `PROD_STANDARD_PRICE`, `PROD_MOVING_AVG_PRICE` varchar(50). Also `CLAIM_ORIGINAL_AGREEMENT` varchar(30). | Waiver `OI-06`. The validator warns on mismatched key joins. No normalization is invented. |
 | 7 | Product has no `default_filter` | **Yes, partly mitigated** | `Product` has `IS_CURRENT` but no `default_filter`. **However**, canonical path `customer_product_sales` documents `Product.IS_CURRENT = 'Y'`, and rule `CURRENT_DIMENSION_ROWS` names product explicitly. | Waiver `OI-07`: apply `IS_CURRENT='Y'` on Product via the documented rule/path. The ontology itself is not edited. |
@@ -105,9 +106,39 @@ All of OI-01…OI-07 and OI-09…OI-14 go into `ontology/waivers.yml` in Phase 2
 
 ---
 
-## 4. Library-version notes
+## 4. Library-version notes (verified Phase 1, 2026-12-03, Python 3.12.10, Windows x64)
 
-None yet: nothing is installed. Per execution rule 7, the APIs of `langgraph`, `fastmcp`, `gradio` 6.x, `sqlglot` and `chromadb` get verified against the installed versions in Phase 1 and pinned.
+Exact pins: `requirements.txt` (direct runtime), `requirements-dev.txt` (test tools), `requirements.lock` (full environment, 192 packages).
+
+| Library | Version | Verified API facts (introspected, not remembered) | Impact |
+|---|---|---|---|
+| langgraph | 1.2.25 (checkpoint 4.3.2, checkpoint-sqlite 3.1.3) | `BaseCheckpointSaver` has `get_tuple`, `list(config, *, filter, before, limit)`, `put(config, checkpoint, metadata, new_versions)`, `put_writes(config, writes, task_id, task_path='')`, async variants, `delete_thread`, `get_next_version`. `interrupt(value, *, response_schema=None)`. `Command(graph, update, resume, goto)`. `SqliteSaver(conn, *, serde)` + `from_conn_string`. | `MSSQLCheckpointSaver` (Phase 6) must implement `put_writes(..., task_path)` and `delete_thread` (useful for retention, RES-04). |
+| langchain-core / -openai | 1.8.5 / 1.8.5 | `RemoveMessage(id=...)` | As planned. |
+| fastmcp | **4.2.6** (mcp 2.3.0) | `FastMCP.tool(name_or_fn, *, name, version, title, description, ...)`; `fastmcp.Client` exists | The plan says ≥ 2.10; 4.x is the current major. Phase 8 re-checks the tool and testing APIs before coding. |
+| gradio | 6.33.0 (gradio_client 2.7.2) | `gr.Sidebar`, `gr.DownloadButton` exist. `gr.ChatMessage(content, role, metadata, options)`. **`gr.Chatbot` has no `type=` parameter** (messages format only). `gr.mount_gradio_app(app, blocks, path, ..., auth_dependency, allowed_paths, ...)`. `Blocks.queue(..., default_concurrency_limit)`. | Don't pass `type="messages"`. `auth_dependency` on the mount is useful for azure identity (Phase 12). |
+| sqlglot | 30.37.0 | `TOP (5)` → `LIMIT 5`; `ISNULL` → `COALESCE`; `NULLIF` kept. **`DATEADD(MONTH,-12,x)` → `DATE(x, '-12 MONTH', 'floor')`** (with a warning). **`TRY_CAST` → plain `CAST`** (loses NULL-on-failure; warning). **`PERCENTILE_CONT … WITHIN GROUP` passes through unchanged**, though SQLite cannot run it. | Phase 4 `dialect.py` must detect `PERCENTILE_CONT` and return `LOCAL_UNSUPPORTED`, check the `DATEADD` output on the mirror, and add a custom `TRY_CAST` transform. |
+| chromadb | 1.5.9 | `PersistentClient(path, settings, tenant, database)`. `EmbeddingFunction` has `__call__`, `name`, `get_config`, `build_from_config`. | A fake embedding function for unit tests must implement `name`/config (Phase 5). |
+| pydantic / pydantic-settings | 2.14.4 / 2.16.4 | List fields read from `.env` are JSON-decoded unless annotated `NoDecode`. | `CORS_ALLOWED_ORIGINS` uses `Annotated[list[str], NoDecode]` + a comma splitter. |
+| SQLAlchemy / alembic | 2.1.9 / 1.20.1 | — | Phase 6. |
+| PyJWT | 2.15.1 | `jwt.PyJWK`, `RSAAlgorithm.to_jwk` | Token factory (tests) uses them. |
+
+---
+
+## 4a. Phase 1 decisions
+
+| ID | Decision | Why |
+|---|---|---|
+| D1-1 | **Folder renamed `Ontology/` → `ontology/`** (C16). Windows treats them as one folder, so plan §2's `ontology/overlays` landed inside the input folder; on Linux (the Phase 14 container) they would be two paths. | Case-only path clash. The input `.md` now lives at `ontology/Fabric_Gold_Layer_Enterprise_Ontology (1) (1).md`. |
+| D1-2 | `CONTEXT_COMPACT_AT` is a **fraction** of `CONTEXT_MAX_TOKENS` (default 0.75); `compact_at_tokens` = int(budget × fraction); compaction runs when tokens are strictly above it. | The plan says "default 75% of the budget"; CM-11 states the threshold as "75%". |
+| D1-3 | `ADMIN_API_KEY_HASHES` = comma-separated `key_id:sha256hex` (a bare digest gets `key_id` = its first 8 hex chars). Entries that are not 64-hex are rejected, so a plain key can never be configured. `.env.example` ships it empty (admin routes disabled locally until set; required in azure). | KEY-08/KEY-09: rotation, key ids in the audit log, hashes only. No usable default key in the example file. |
+| D1-4 | In `azure`, config refuses `JWT_DEV_SECRET` being set, `LLM_PROVIDER≠azure_openai`, `UI_REQUIRE_AUTH=false`, and binding `0.0.0.0` without auth. | More restrictive: JWT-10 (only RS256), plan §1.1, plan_ui §7. |
+| D1-5 | There is **no** setting that can turn on a Gradio share link (`test_no_gradio_share_setting`). | SEC-10 groundwork. |
+| D1-6 | `SESSION_IDLE_SUMMARY_MIN=0` disables the idle trigger (default 60 = on). | The plan calls the idle trigger optional. |
+| D1-7 | Secrets are `SecretStr`, and `Settings.public_view()` masks every name in `SECRET_SETTING_NAMES`. | API-08 groundwork. |
+| D1-8 | Test tools live in `requirements-dev.txt` (C11). `pytest.ini` adds markers `gate_night` and `real_llm` beyond the four required, and `--strict-markers`. | Validation plan uses NIGHT gates and real-LLM tests. |
+| D1-9 | A static test enforces rule 3: no `src/` module except `src/config.py` references `APP_ENV`. | Execution rule 3. |
+
+**Incident (fixed):** editing files with Windows PowerShell 5.1 `Get-Content`/`Set-Content` read UTF-8 as cp1252 and garbled non-ASCII characters in `Plan/execution_prompt.md`, `.env.example` and `src/config.py`. They were repaired (only the garbled runs re-decoded, BOMs removed), and a repo-wide search finds no remaining garbled sequences. From now on, edits go through the Edit tool or Python only.
 
 ---
 
