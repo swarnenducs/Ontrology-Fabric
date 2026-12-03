@@ -123,6 +123,36 @@ def test_undocumented_references(lexical: Retriever, question: str, fragment: st
     assert ctx.status == "not_documented" and any(fragment in r for r in ctx.not_documented)
 
 
+@pytest.mark.parametrize("meaning, entity_object, view", [
+    ("agreement price", "dbo.fact_agreement_item", None),
+    ("realized price or ASP", "dbo.fact_claims", None),
+    ("list price", "dbo.dim_price_list", None),
+    ("the Base-6 price", None, "dbo.vw_base6_price"),
+])
+def test_clarification_pins_the_chosen_option(lexical: Retriever, meaning: str, entity_object: str | None,
+                                              view: str | None) -> None:
+    question = "What's the price of SKU 12345?"
+    before = lexical.retrieve(question)
+    after = lexical.retrieve(question, [{"term": "price", "meaning": meaning}])
+    (c,) = after.clarifications
+    assert c.topic == "price" and c.option and c.mapping
+    amb = next(a for a in after.ambiguities if a.topic == "price")
+    assert amb.clarified == c.option and next(a for a in before.ambiguities if a.topic == "price").clarified is None
+    if entity_object:
+        assert entity_object not in before.core_objects and entity_object in after.core_objects
+    if view:
+        assert view in {v.view for v in after.views} and view not in {v.view for v in before.views}
+    assert any(p.kind == "clarification" for p in after.pinned)
+
+
+def test_unmatched_clarification_is_recorded_but_pins_nothing(lexical: Retriever) -> None:
+    question = "What's the price of SKU 12345?"
+    after = lexical.retrieve(question, [{"term": "price", "meaning": "whatever the boss said"}])
+    assert after.clarifications[0].option is None
+    assert after.objects == lexical.retrieve(question).objects
+    assert all(p.kind != "clarification" for p in after.pinned)
+
+
 def test_undocumented_object_does_not_pin_its_words(lexical: Retriever) -> None:
     ctx = lexical.retrieve("Join claims to dim_agreement_item")
     assert "dbo.fact_agreement_item" not in ctx.objects  # "agreement item" inside the name is not a synonym hit

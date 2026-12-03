@@ -31,6 +31,7 @@ from src.ontology.vector_index import (
     DocType,
     OntologyIndex,
     VectorHit,
+    entities_in_text,
     humanize,
     metric_entities,
 )
@@ -84,7 +85,7 @@ class PinnedTerm(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     term: str  # as found in the question
-    kind: Literal["synonym", "condition_code", "object", "column", "metric", "view", "procedure"]
+    kind: Literal["synonym", "condition_code", "object", "column", "metric", "view", "procedure", "clarification"]
     entity: str | None = None
     object: str | None = None
     column: str | None = None
@@ -155,6 +156,18 @@ class AmbiguityContext(BaseModel):
     ask_or_disambiguate_when: list[str] = Field(default_factory=list)
     options: dict[str, str] = Field(default_factory=dict)  # term -> documented mapping
     matched: list[str] = Field(default_factory=list)  # option terms the question already uses
+    clarified: str | None = None  # the option an earlier clarification chose
+
+
+class ClarificationContext(BaseModel):
+    """An earlier answer to a clarifying question, resolved against the documented ambiguity options."""
+    term: str
+    meaning: str
+    topic: str | None = None
+    option: str | None = None  # the documented option it chose; None = it matches no option
+    mapping: str | None = None
+    entities: list[str] = Field(default_factory=list)
+    objects: list[str] = Field(default_factory=list)
 
 
 class GroundingContext(BaseModel):
@@ -172,6 +185,7 @@ class GroundingContext(BaseModel):
     condition_types: list[ConditionTypeContext] = Field(default_factory=list)
     semantic_rules: list[dict[str, str]] = Field(default_factory=list)
     ambiguities: list[AmbiguityContext] = Field(default_factory=list)
+    clarifications: list[ClarificationContext] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     vector_hits: list[dict[str, Any]] = Field(default_factory=list)  # grounding trace
 
@@ -215,7 +229,10 @@ class Retriever:
 
     # ------------------------------------------------------------------ public
 
-    def retrieve(self, question: str) -> GroundingContext:
+    def retrieve(self, question: str, clarifications: Iterable[Any] = ()) -> GroundingContext:
+        """``clarifications``: earlier answers as ``{"term", "meaning"}`` dicts or objects with those
+        attributes. A clarification that picks a documented ambiguity option pins that option's entities
+        and views, exactly as if the question had named them."""
         onto = self.onto
         pins: list[PinnedTerm] = []
         not_documented: list[str] = []
@@ -314,6 +331,21 @@ class Retriever:
         pins += [PinnedTerm(term=humanize(v), kind="view", object=v) for v in pinned_views]
         pins += [PinnedTerm(term=humanize(p), kind="procedure", object=p) for p in pinned_procs]
 
+        # 1d. earlier clarifications ---------------------------------------------------------------
+        resolved = [self._clarification(c) for c in clarifications]
+        for c in resolved:
+            if c.option is None:
+                continue
+            pins.append(PinnedTerm(term=c.term, kind="clarification", entity=c.entities[0] if len(c.entities) == 1 else None,
+                                   candidates=[] if len(c.entities) <= 1 else c.entities))
+            for ent in c.entities:
+                add(core, ent, f"clarified: {c.term} = {c.option}")
+            for obj in c.objects:
+                if obj in onto.view_objects:
+                    pinned_views.setdefault(obj, f"clarified: {c.term} = {c.option}")
+                elif obj in onto.procedure_objects:
+                    pinned_procs.setdefault(obj, f"clarified: {c.term} = {c.option}")
+
         # 2. vector pass ---------------------------------------------------------------------------
         hits: list[VectorHit] = self.index.search(question, self.top_k, self.max_distance) if self.index else []
         vec: dict[str, list[VectorHit]] = {}
@@ -395,7 +427,8 @@ class Retriever:
                                                   documented_formula=c.documented_formula)
                              for c in onto.condition_code_index.values()],
             semantic_rules=[{"id": r.id, "rule": r.rule} for r in onto.body.semantic_rules],
-            ambiguities=self._ambiguities(q_set),
+            ambiguities=self._ambiguities(q_set, {c.topic: c.option for c in resolved if c.option}),
+            clarifications=resolved,
             gaps=gaps,
             vector_hits=[{"doc_id": h.doc_id, "distance": round(h.distance, 4)} for h in hits],
         )
@@ -422,15 +455,41 @@ class Retriever:
         return ProcedureContext(procedure=proc, purpose=p.purpose, executable=proc in self.onto.executable_procedures,
                                 parameters=[x.name for x in sig.parameters] if sig else [], reasons=reasons)
 
-    def _ambiguities(self, q_set: set[str]) -> list[AmbiguityContext]:
+    def _clarification(self, raw: Any) -> ClarificationContext:
+        get = raw.get if isinstance(raw, dict) else (lambda k: getattr(raw, k, None))
+        term, meaning = str(get("term") or ""), str(get("meaning") or "")
+        term_set, meaning_set = set(tokens(term)), set(tokens(meaning))
+        best: tuple[int, str, str, str] | None = None  # (specificity, topic, option, mapping)
+        for topic, rule in self.onto.body.ambiguity_resolution.items():
+            options = {m.term: m.mapping for m in (*rule.possible_meanings, *rule.possible_roles)}
+            if not (set(tokens(topic)) & term_set or any(_phrase_in(o, term_set) for o in options)):
+                continue
+            for option, mapping in options.items():
+                if _phrase_in(option, meaning_set):
+                    score = len([w for w in tokens(option) if w not in _STOP])
+                    if best is None or score > best[0]:
+                        best = (score, topic, option, mapping)
+        if best is None:
+            return ClarificationContext(term=term, meaning=meaning)
+        _, topic, option, mapping = best
+        objects = []
+        for m in _OBJECT.finditer(mapping):
+            obj = self.onto.canonical_object(f"{m.group(1) or 'dbo'}.{m.group(2)}")
+            if obj and obj not in self.onto.entity_by_object:
+                objects.append(obj)
+        return ClarificationContext(term=term, meaning=meaning, topic=topic, option=option, mapping=mapping,
+                                    entities=sorted(entities_in_text(self.onto, mapping)), objects=objects)
+
+    def _ambiguities(self, q_set: set[str], clarified: dict[str | None, str] | None = None) -> list[AmbiguityContext]:
+        clarified = clarified or {}
         out = []
         for topic, rule in self.onto.body.ambiguity_resolution.items():
             options = {m.term: m.mapping for m in (*rule.possible_meanings, *rule.possible_roles)}
             matched = [t for t in options if _phrase_in(t, q_set)]
             asks = [t for t in rule.ask_or_disambiguate_when if _phrase_in(t, q_set)]
-            if set(tokens(topic)) & q_set or matched or asks:
+            if set(tokens(topic)) & q_set or matched or asks or topic in clarified:
                 out.append(AmbiguityContext(topic=topic, default=rule.default, ask_or_disambiguate_when=rule.ask_or_disambiguate_when,
-                                            options=options, matched=matched + asks))
+                                            options=options, matched=matched + asks, clarified=clarified.get(topic)))
         return out
 
 

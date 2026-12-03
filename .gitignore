@@ -25,6 +25,9 @@ data/*.sqlite
 data/*.sqlite-*
 data/*.sqlite.tmp
 data/*.meta.json
+# ...except the synthetic local mirror (seed 42), committed by request so a fresh clone can run at once
+!data/gold_dbo.sqlite
+!data/gold_dbo.meta.json
 data/chroma_ontology_db/
 data/exports/
 data/results/

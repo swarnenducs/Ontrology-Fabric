@@ -106,6 +106,20 @@ def _is_text(node: exp.Expression, text_columns: frozenset[str]) -> bool:
     return False
 
 
+_TSQL_DAY_ZERO = date(1900, 1, 1)
+
+
+def _number(node: exp.Expression) -> str:
+    if isinstance(node, exp.Neg):
+        return "-" + node.this.name
+    return node.name
+
+
+def _is_number(node: exp.Expression | None) -> bool:
+    inner = node.this if isinstance(node, exp.Neg) else node
+    return isinstance(inner, exp.Literal) and not inner.is_string
+
+
 def rewrite_for_sqlite(stmt: exp.Expression, text_columns: frozenset[str] = frozenset()) -> exp.Expression:
     """Copy of ``stmt`` with the T-SQL constructs that sqlglot transpiles wrongly replaced."""
     found = unsupported_features(stmt)
@@ -118,6 +132,12 @@ def rewrite_for_sqlite(stmt: exp.Expression, text_columns: frozenset[str] = froz
             return _try_cast_function(node.this, node.to)
         if isinstance(node, exp.Convert) and node.args.get("safe"):  # TRY_CONVERT(type, value [, style])
             return _try_cast_function(node.expression, node.this)
+        if isinstance(node, exp.DateAdd) and _is_number(node.this):
+            # T-SQL reads a number used as a date as days after 1900-01-01 (DATEADD(QUARTER, n, 0) idiom);
+            # SQLite would read it as a Julian day number and return a date in 4713 BC.
+            node.set("this", exp.Literal.string(_TSQL_DAY_ZERO.fromordinal(_TSQL_DAY_ZERO.toordinal()
+                                                                         + int(float(_number(node.this)))).isoformat()))
+            return node
         if isinstance(node, exp.DateDiff):
             unit = (node.unit.name if isinstance(node.unit, exp.Expression) else str(node.unit or "DAY")).lower()
             return exp.Anonymous(this="TSQL_DATEDIFF", expressions=[exp.Literal.string(unit), node.expression, node.this])

@@ -59,6 +59,11 @@ def test_nullif(conn) -> None:
     ("SELECT DATEADD(WEEK, 2, '2026-12-03') AS d", "2026-12-17"),
     ("SELECT EOMONTH('2026-02-10') AS d", "2026-02-28"),
     ("SELECT DATEFROMPARTS(2026, 10, 1) AS d", "2026-10-01"),
+    # a number used as a date is days after 1900-01-01 (start-of-period idiom), not a Julian day
+    ("SELECT DATEADD(QUARTER, DATEDIFF(QUARTER, 0, '2026-12-03') + 1, 0) AS d", "2027-01-01"),
+    ("SELECT DATEADD(QUARTER, DATEDIFF(QUARTER, 0, '2026-12-03') + 2, 0) AS d", "2027-04-01"),
+    ("SELECT DATEADD(MONTH, DATEDIFF(MONTH, 0, '2026-12-03'), 0) AS d", "2026-12-01"),
+    ("SELECT DATEADD(DAY, 1, -1) AS d", "1900-01-01"),
 ])
 def test_date_arithmetic(conn, tsql: str, expected: str) -> None:
     assert run(conn, tsql)[1] == [(expected,)]

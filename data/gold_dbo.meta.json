@@ -1,0 +1,52 @@
+{
+  "generator_version": 1,
+  "seed": 42,
+  "as_of": "2026-12-03",
+  "claims_end": "2026-10-19",
+  "tables": {
+    "dim_agreement_exception": {
+      "rows": 3,
+      "sha256": "390f0d6a2f24589a06c36309621538e9686afd674ce65c45a458f8425e81faa6"
+    },
+    "dim_agreement_header": {
+      "rows": 70,
+      "sha256": "d63413c2706623767708b34bee4c79428b96865b3c23b7ae6885d5580689cbcd"
+    },
+    "dim_agreement_partner": {
+      "rows": 120,
+      "sha256": "9b0d4c27ab194b35dd9f534d6a501146b1aa3135a624558db4b968c563700950"
+    },
+    "dim_customer": {
+      "rows": 330,
+      "sha256": "85a577985edc561dc7eff2bd1ef80222d206cdc60e5ba2868ec29546f77399ca"
+    },
+    "dim_membership": {
+      "rows": 591,
+      "sha256": "11d14efb06582128694e4695cdb87de0387b5811bd7a8c2a69581d1a6b940e1d"
+    },
+    "dim_product": {
+      "rows": 140,
+      "sha256": "5a958170f2dc3abffa83cc96a3103d294ab3837ed58ce95107df37a9b0676f33"
+    },
+    "dim_product_cost_cogs": {
+      "rows": 1794,
+      "sha256": "05463e2d91c914cbb155eb39094db571785d9ae5af11d9fcbc877150f4537b00"
+    },
+    "dim_price_list": {
+      "rows": 240,
+      "sha256": "e254693508ed5c5164e4ccf02c145f60da89325ea885e3881f0f23ceee901551"
+    },
+    "fact_agreement_item": {
+      "rows": 2031,
+      "sha256": "cb18a239c5b2bffcea09be0b6a7cf0c97170105229f41001ac0cfb22f76c8e0f"
+    },
+    "fact_claims": {
+      "rows": 25001,
+      "sha256": "a0053b48bc48a84ee6a1328e81d3180b8411e0a5831630a8350bf01993a2c2a5"
+    },
+    "gld_clarivate_usdrg_summary": {
+      "rows": 1920,
+      "sha256": "9321cadd94943cafbd844609a47f0fdb420b8664d439dcb73808e22e6e44e061"
+    }
+  }
+}

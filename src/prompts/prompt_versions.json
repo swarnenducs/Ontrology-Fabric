@@ -1,0 +1,38 @@
+{
+  "ANSWER_SYNTHESIS_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "5f45ebc223b1049100329cd1812568ddb37244d64a1001285af2ef229d470da1"
+  },
+  "CONTEXT_COMPACTION_PROMPT": {
+    "version": "1.0",
+    "fingerprint": "0beb5716f5b81d9bd41eb680f897b4dca9803d03e9257d8ace7f2049e863e47a"
+  },
+  "DOCUMENT_PLANNER_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "16d3d794854d4c01172f6d544ca6b719d1cda8920d1d4e468a4f78748f9bdf64"
+  },
+  "GROUNDING_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "6679513c811c59bfc53a727723c4926b93dc805b510635046674b8a98b5259e7"
+  },
+  "INTENT_ROUTER_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "900f2fed9f9a562f07d2088d443e6f093d2c2fdece5d6ebc331c880f892e9b67"
+  },
+  "PROCEDURE_PARAM_PROMPT": {
+    "version": "1.0",
+    "fingerprint": "5758e1408db0b915eccd7c65e29516916fe4be5302b9dbdcd9bacf90ec6b474a"
+  },
+  "SESSION_SUMMARY_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "26e9215636c7430722376e00a5cc494e7080093f847a9c6fb3a96da844366b54"
+  },
+  "SQL_CORRECTION_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "0f35a5b826948c6575f8ca63178e7b909e748b82b0e3f56bcab6a31975d85af0"
+  },
+  "SQL_GENERATION_PROMPT": {
+    "version": "2.0",
+    "fingerprint": "efcfcd6af7f20fbb7b05af5ad97f29b4259e0aec6d2d2be19386deeb82f6dd17"
+  }
+}
