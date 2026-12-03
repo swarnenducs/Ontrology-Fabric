@@ -36,6 +36,7 @@ from nl2sql_api.graph.results import ResultStore, ResultStoreError
 from nl2sql_api.graph.state import TURN_DEFAULTS, GraphState, TurnResult
 from nl2sql_api.graph.store import TurnStore
 from nl2sql_api.graph.tokens import TokenCounter
+from nl2sql_api.paths import path_segment
 from nl2sql_api.prompts.models import GroundingTrace
 from nl2sql_api.prompts.prompt_registry import get_prompt
 from nl2sql_api.prompts.runner import StructuredLLM
@@ -175,6 +176,8 @@ class Nodes:
 
     # ------------------------------------------------------------------ intent
     def intent_router(self, state: GraphState) -> dict[str, Any]:
+        if state.get("forced_intent"):
+            return {"intent": state["forced_intent"], "export_formats": list(state.get("forced_formats") or [])}
         summary, turns = self._window(state)
         try:
             out = self._llm("INTENT_ROUTER_PROMPT", {"question": state["question"], "running_summary": summary,
@@ -443,7 +446,9 @@ class Nodes:
 
     # ------------------------------------------------------------------ exports
     def plan_document(self, state: GraphState) -> dict[str, Any]:
-        refs = list(state.get("turn_results", []))[-MAX_EXPORT_RESULTS:]
+        refs = list(state.get("turn_results", []))
+        wanted = state.get("export_request_ids")
+        refs = [r for r in refs if r["request_id"] in wanted] if wanted else refs[-MAX_EXPORT_RESULTS:]
         if not refs:
             return {"failure": "There are no results in this session to export yet. Ask a data question first."}
         formats = state.get("export_formats") or ["pdf"]
@@ -481,7 +486,7 @@ class Nodes:
         if len(content) != file.size_bytes or hashlib.sha256(content).hexdigest() != file.sha256:
             return {"failure": "The report file arrived damaged. Please try again."}
         file_id = str(uuid.uuid4())
-        rel_path = f"{session_id}/{file_id}.{fmt}"
+        rel_path = f"{path_segment(user_id)}/{path_segment(session_id)}/{file_id}.{fmt}"  # SEC-08 layout
         target = self.s.resolve(self.s.EXPORTS_DIR) / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)

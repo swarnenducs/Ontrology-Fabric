@@ -254,6 +254,11 @@ class OntologyBacklog(Base):
     reason: Mapped[str | None] = mapped_column(LongText)
     suggested_object: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # triage (PATCH /admin/backlog/{id}); migration 0003
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")
+    triage_note: Mapped[str | None] = mapped_column(LongText)
+    triaged_by: Mapped[str | None] = mapped_column(String(USER_ID + 32))
+    updated_at: Mapped[datetime | None] = mapped_column()
 
 
 class ExportFile(Base):

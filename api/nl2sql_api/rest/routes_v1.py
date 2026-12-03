@@ -1,0 +1,250 @@
+"""``/v1``: the user endpoints (plan.md §11a). Every ``{session_id}`` / ``{file_id}`` belongs to the caller or
+the answer is 404 (never 403), so ids cannot be probed (SEC-01)."""
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import re
+import threading
+from typing import Any, Callable, Iterator
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from nl2sql_api.graph.workflow import TurnOutcome
+from nl2sql_api.rest.auth import Principal, rate_limited
+from nl2sql_api.rest.deps import current_user, services
+from nl2sql_api.rest.errors import ApiError
+from nl2sql_api.rest.schemas import (
+    AnswerEvent,
+    ClarificationEvent,
+    ContextOut,
+    DoneEvent,
+    ErrorEvent,
+    ExportIn,
+    ExportOut,
+    FeedbackIn,
+    FeedbackOut,
+    FileOut,
+    MeOut,
+    MessageIn,
+    MessagesOut,
+    NotDocumentedEvent,
+    ProgressEvent,
+    ResumeIn,
+    SessionCreateIn,
+    SessionDetail,
+    SessionOut,
+    SessionPage,
+    SummaryOut,
+)
+from nl2sql_api.services.chat_service import NothingToResume
+from nl2sql_api.services.container import Services
+from nl2sql_api.services.history_service import SessionNotFound, SessionView
+
+log = logging.getLogger("nl2sql_api.rest")
+
+router = APIRouter(prefix="/v1", tags=["v1"], dependencies=[Depends(current_user)])
+
+_FILE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+CONTENT_TYPES = {"pdf": "application/pdf",
+                 "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
+STEP_LABELS = {
+    "manage_context": "Reading the conversation", "intent_router": "Understanding the request",
+    "ground_question": "Finding the documented data", "clarify": "Waiting for your answer",
+    "plan_strategy": "Planning the query", "generate_sql": "Writing the query", "validate_sql": "Checking the query",
+    "correct_sql": "Correcting the query", "execute_sql": "Running the query", "format_answer": "Writing the answer",
+    "collect_params": "Collecting parameters", "execute_procedure": "Running the documented procedure",
+    "describe_object": "Looking up the definition", "respond_not_documented": "Checking the documentation",
+    "respond_failure": "Preparing the reply", "plan_document": "Planning the report",
+    "call_ppt_mcp": "Building the PowerPoint", "call_pdf_mcp": "Building the PDF",
+    "summarize_session": "Summarising the session", "save_summary": "Saving the summary", "log_turn": "Saving",
+}
+SSE_RESPONSES: dict[int | str, dict[str, Any]] = {200: {
+    "description": "Server-Sent Events: progress*, then answer | clarification | not_documented | error, then done",
+    "content": {"text/event-stream": {"schema": {"type": "string"}}}}}
+
+
+def _session(v: SessionView) -> SessionOut:
+    return SessionOut(session_id=v.session_id, title=v.title, created_at=v.created_at,
+                      last_activity_at=v.last_activity_at, turns=v.turns, summary_label=v.summary_label,
+                      summary_text=v.summary_text)
+
+
+def file_out(f: dict[str, Any]) -> FileOut:
+    return FileOut(file_id=f["file_id"], format=f["format"], request_ids=list(f.get("request_ids") or []),
+                   file_name=f.get("file_name"), size_bytes=f.get("size_bytes"), pages=f.get("pages"),
+                   created_at=f.get("created_at"), download_url=f"/v1/exports/{f['file_id']}")
+
+
+# ------------------------------------------------------------------------------------ SSE
+def sse(event: str, data: BaseModel) -> str:
+    return f"event: {event}\ndata: {json.dumps(data.model_dump(mode='json'), ensure_ascii=False)}\n\n"
+
+
+def outcome_events(o: TurnOutcome) -> Iterator[str]:
+    if o.status == "needs_input":
+        yield sse("clarification", ClarificationEvent(request_id=o.request_id, question=o.question or {}))
+    elif o.status == "not_documented":
+        yield sse("not_documented", NotDocumentedEvent(request_id=o.request_id, message=o.answer))
+    elif o.status in ("answered", "exported", "summarized"):
+        yield sse("answer", AnswerEvent(request_id=o.request_id, status=o.status, answer=o.answer, trace=o.trace,
+                                        files=[file_out(f) for f in o.files]))
+    else:  # failed | unavailable: the workflow's message is written for the user
+        yield sse("error", ErrorEvent(code=o.status, message=o.answer or "The question could not be answered.",
+                                      request_id=o.request_id))
+    yield sse("done", DoneEvent(request_id=o.request_id, status=o.status, context_tokens=o.context_tokens))
+
+
+def stream_turn(run: Callable[[Callable[[str], None]], TurnOutcome], release: Callable[[], None],
+                request_id: str | None) -> StreamingResponse:
+    """Run the turn in a worker thread and stream its progress. The session lease is released by the worker
+    when the turn ends, also when the client disconnects mid-stream (the turn still completes and is logged)."""
+    events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+
+    def worker() -> None:
+        try:
+            events.put(("outcome", run(lambda node: events.put(("progress", node)))))
+        except Exception:  # noqa: BLE001 - logged here; the client gets a generic error event
+            log.exception("turn failed")
+            events.put(("crash", None))
+        finally:
+            release()
+            events.put(None)
+
+    threading.Thread(target=worker, name="turn", daemon=True).start()
+
+    def body() -> Iterator[str]:
+        while (item := events.get()) is not None:
+            kind, value = item
+            if kind == "progress":
+                yield sse("progress", ProgressEvent(step=value, label=STEP_LABELS.get(value, value.replace("_", " "))))
+            elif kind == "outcome":
+                yield from outcome_events(value)
+            else:
+                yield sse("error", ErrorEvent(code="internal_error", message="Something went wrong on our side.",
+                                              request_id=request_id))
+                yield sse("done", DoneEvent(request_id=request_id, status="failed"))
+
+    return StreamingResponse(body(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ------------------------------------------------------------------------------------ routes
+@router.get("/me", response_model=MeOut)
+def me(request: Request, user: Principal = Depends(current_user)) -> MeOut:
+    s = request.app.state.settings
+    return MeOut(user_id=user.user_id, roles=sorted(user.roles), environment=s.environment,
+                 features={"procedures_available": s.is_azure, "exports": ["pptx", "pdf"],
+                           "data_mode": "local_mirror" if s.is_local else "fabric"})
+
+
+@router.post("/sessions", response_model=SessionOut, status_code=201)
+def create_session(body: SessionCreateIn | None = None, user: Principal = Depends(current_user),
+                   svc: Services = Depends(services)) -> SessionOut:
+    return _session(svc.history.create_session(user.user_id, body.title if body else None))
+
+
+@router.get("/sessions", response_model=SessionPage)
+def list_sessions(q: str | None = Query(None, max_length=200), page: int = Query(1, ge=1, le=10_000),
+                  page_size: int = Query(20, ge=1, le=100), user: Principal = Depends(current_user),
+                  svc: Services = Depends(services)) -> SessionPage:
+    rows = svc.history.list_sessions(user.user_id, (q or "").strip() or None, limit=page_size + 1,
+                                     offset=(page - 1) * page_size)
+    return SessionPage(items=[_session(v) for v in rows[:page_size]], page=page, page_size=page_size,
+                       has_more=len(rows) > page_size)
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetail)
+def get_session(session_id: str, user: Principal = Depends(current_user),
+                svc: Services = Depends(services)) -> SessionDetail:
+    d = svc.history.detail(user.user_id, session_id)
+    return SessionDetail(**_session(d["view"]).model_dump(), objects_used=d["objects_used"],
+                         files=[file_out(f) for f in d["files"]], summary_status=d["summary_status"],
+                         summary_covered_through=d["summary_covered_through"], last_snapshot_at=d["last_snapshot_at"])
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def delete_session(session_id: str, user: Principal = Depends(current_user),
+                   svc: Services = Depends(services)) -> Response:
+    svc.history.delete_session(user.user_id, session_id)
+    return Response(status_code=204)
+
+
+@router.get("/sessions/{session_id}/messages", response_model=MessagesOut)
+def get_messages(session_id: str, user: Principal = Depends(current_user),
+                 svc: Services = Depends(services)) -> MessagesOut:
+    return MessagesOut.model_validate(svc.chat.messages(user.user_id, session_id))
+
+
+@router.post("/sessions/{session_id}/messages", responses=SSE_RESPONSES, response_class=StreamingResponse)
+def send_message(session_id: str, body: MessageIn, request: Request, user: Principal = Depends(current_user),
+                 svc: Services = Depends(services)) -> StreamingResponse:
+    svc.history.check(user.user_id, session_id)  # 404 before the limit: foreign ids reveal nothing
+    retry = request.app.state.message_limiter.hit(user.user_id)
+    if retry is not None:
+        raise rate_limited(retry)
+    token = svc.chat.acquire(user.user_id, session_id)  # 409 when another turn is running
+    return stream_turn(
+        lambda on_step: svc.workflow.run_turn(session_id, user.user_id, body.text, request_id=body.request_id,
+                                              on_step=on_step),
+        lambda: svc.chat.release(session_id, token), body.request_id)
+
+
+@router.post("/sessions/{session_id}/resume", responses=SSE_RESPONSES, response_class=StreamingResponse)
+def resume(session_id: str, body: ResumeIn, user: Principal = Depends(current_user),
+           svc: Services = Depends(services)) -> StreamingResponse:
+    token = svc.chat.acquire(user.user_id, session_id)
+    try:
+        pending = svc.workflow.pending(session_id, user.user_id)
+        if pending is None:
+            raise NothingToResume(session_id)
+    except BaseException:
+        svc.chat.release(session_id, token)
+        raise
+    return stream_turn(lambda on_step: svc.workflow.resume(session_id, user.user_id, body.answer, on_step=on_step),
+                       lambda: svc.chat.release(session_id, token), pending.get("request_id"))
+
+
+@router.get("/sessions/{session_id}/context", response_model=ContextOut)
+def get_context(session_id: str, user: Principal = Depends(current_user),
+                svc: Services = Depends(services)) -> ContextOut:
+    return ContextOut.model_validate(svc.chat.context_info(user.user_id, session_id))
+
+
+@router.post("/sessions/{session_id}/end", response_model=SummaryOut)
+def end_session(session_id: str, user: Principal = Depends(current_user),
+                svc: Services = Depends(services)) -> SummaryOut:
+    r = svc.chat.end(user.user_id, session_id)
+    if r is None:
+        return SummaryOut(session_id=session_id, status="empty")
+    return SummaryOut(session_id=r.session_id, status=r.status, summary_text=r.summary_text,
+                      covered_through_request_id=r.covered_through_request_id, trigger=r.trigger, attempts=r.attempts)
+
+
+@router.post("/sessions/{session_id}/exports", response_model=ExportOut, status_code=201)
+def create_export(session_id: str, body: ExportIn, user: Principal = Depends(current_user),
+                  svc: Services = Depends(services)) -> ExportOut:
+    o = svc.chat.export(user.user_id, session_id, body.format, body.request_ids)
+    if o.status != "exported" or not o.files:
+        raise ApiError(409, "export_not_possible", o.answer or "There is nothing to export yet.")
+    return ExportOut(request_id=o.request_id, message=o.answer, files=[file_out(f) for f in o.files])
+
+
+@router.get("/exports/{file_id}", response_class=FileResponse,
+            responses={200: {"content": {t: {} for t in CONTENT_TYPES.values()}}})
+def download_export(file_id: str, user: Principal = Depends(current_user),
+                    svc: Services = Depends(services)) -> FileResponse:
+    if not _FILE_ID.match(file_id):  # SEC-08: traversal attempts are just unknown ids
+        raise SessionNotFound(file_id)
+    path, row = svc.history.export_file(user.user_id, file_id)
+    return FileResponse(path, media_type=CONTENT_TYPES[row.format], filename=f"report-{file_id[:8]}.{row.format}")
+
+
+@router.post("/sessions/{session_id}/feedback", response_model=FeedbackOut, status_code=201)
+def feedback(session_id: str, body: FeedbackIn, user: Principal = Depends(current_user),
+             svc: Services = Depends(services)) -> FeedbackOut:
+    row = svc.history.add_feedback(user.user_id, session_id, body.request_id, body.rating, body.comment)
+    return FeedbackOut(request_id=row.request_id, rating=row.rating, comment=row.comment)

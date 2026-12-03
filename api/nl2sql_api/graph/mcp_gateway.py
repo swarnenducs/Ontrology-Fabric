@@ -108,6 +108,22 @@ class ReportFileOut(_In):
     content_base64: str
 
 
+class OntologyStatusOut(_In):
+    """``ontology_status``: for the admin routes and readiness (not used by the workflow)."""
+
+    status: Literal["ok", "issues"]
+    ontology_name: str
+    ontology_version: str
+    data_mode: Literal["local_mirror", "fabric"]
+    data_through: str | None = None
+    findings: int
+    waived: int
+    unwaived: list[str] = Field(default_factory=list)
+    stale_waivers: list[str] = Field(default_factory=list)
+    index_mode: Literal["vector", "keyword_only"]
+    index_documents: int | None = None
+
+
 class McpError(RuntimeError):
     """The MCP server could not be reached or refused the call. The message is safe to show."""
 
@@ -120,6 +136,7 @@ class McpGateway(Protocol):
     def execute_documented_procedure(self, procedure: str, params: dict[str, Any]) -> ProcedureOut: ...
     def generate_report(self, fmt: Literal["pptx", "pdf"], spec: dict[str, Any],
                         results: list[dict[str, Any]]) -> ReportFileOut: ...
+    def ontology_status(self) -> OntologyStatusOut: ...
 
 
 REPORT_TOOLS = {"pptx": "generate_ppt_report", "pdf": "generate_pdf_report"}
@@ -184,6 +201,9 @@ class HttpMcpGateway:
     def generate_report(self, fmt: Literal["pptx", "pdf"], spec: dict[str, Any],
                         results: list[dict[str, Any]]) -> ReportFileOut:
         return ReportFileOut.model_validate(self._tool(REPORT_TOOLS[fmt], {"spec": spec, "results": results}))
+
+    def ontology_status(self) -> OntologyStatusOut:
+        return OntologyStatusOut.model_validate(self._tool("ontology_status", {}))
 
 
 def entra_token_provider(settings: Settings) -> Callable[[], str]:

@@ -1,0 +1,314 @@
+"""Request and response bodies of the REST API, and the Server-Sent Events of a chat turn (API-03).
+
+A turn streams ``progress*`` and then exactly one of ``answer`` / ``clarification`` / ``not_documented`` /
+``error``, then ``done``. Every event's ``data`` is one JSON object that validates against the model below.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+RequestId = str  # request ids are generated server-side unless the client supplies a safe one
+_ID = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _stripped(v: Any) -> Any:
+    return v.strip() if isinstance(v, str) else v
+
+
+# ------------------------------------------------------------------------------------ auth
+class DevTokenIn(_In):
+    user_id: str = Field(pattern=r"^[A-Za-z0-9_.@-]{1,128}$")
+    roles: list[Literal["Admin"]] = Field(default_factory=list)
+    ttl_s: int = Field(3600, ge=60, le=86_400)
+
+
+class DevTokenOut(_Out):
+    access_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+
+
+# ------------------------------------------------------------------------------------ me
+class Features(_Out):
+    procedures_available: bool  # documented stored procedures run only against Fabric (azure)
+    exports: list[str]
+    data_mode: Literal["local_mirror", "fabric"]
+
+
+class MeOut(_Out):
+    user_id: str
+    roles: list[str]
+    environment: Literal["local", "azure"]
+    features: Features
+
+
+# ------------------------------------------------------------------------------------ sessions
+class SessionCreateIn(_In):
+    title: str | None = Field(None, max_length=200)
+
+    _strip = field_validator("title", mode="before")(_stripped)
+
+
+class SessionOut(_Out):
+    session_id: str
+    title: str | None
+    created_at: datetime
+    last_activity_at: datetime
+    turns: int
+    summary_label: Literal["final", "provisional", "pending", "none"]
+    summary_text: str | None
+
+
+class SessionPage(_Out):
+    items: list[SessionOut]
+    page: int
+    page_size: int
+    has_more: bool
+
+
+class FileOut(_Out):
+    file_id: str
+    format: Literal["pptx", "pdf"]
+    request_ids: list[str] = Field(default_factory=list)
+    file_name: str | None = None
+    size_bytes: int | None = None
+    pages: int | None = None
+    created_at: datetime | None = None
+    download_url: str
+
+
+class SessionDetail(SessionOut):
+    objects_used: list[str]
+    files: list[FileOut]
+    summary_status: Literal["pending", "done", "failed"] | None
+    summary_covered_through: str | None
+    last_snapshot_at: datetime | None
+
+
+class MessageOut(_Out):
+    id: str | None
+    role: Literal["user", "assistant"]
+    text: str
+    request_id: str | None
+
+
+class PendingQuestion(_Out):
+    model_config = ConfigDict(extra="allow")
+
+    kind: str | None = None
+    question: str | None = None
+    options: list[str] = Field(default_factory=list)
+    request_id: str | None = None
+
+
+class MessagesOut(_Out):
+    messages: list[MessageOut]
+    running_summary: str | None
+    pending: PendingQuestion | None
+
+
+class ContextOut(_Out):
+    context_tokens: int
+    budget_tokens: int
+    compact_at_tokens: int
+    compaction_count: int
+    compaction_failed: bool
+    last_snapshot_at: datetime | None
+
+
+class SummaryOut(_Out):
+    session_id: str
+    status: Literal["pending", "done", "failed", "empty"]  # empty: a session with no turns gets no summary
+    summary_text: str | None = None
+    covered_through_request_id: str | None = None
+    trigger: str | None = None
+    attempts: int = 0
+
+
+# ------------------------------------------------------------------------------------ turns
+class MessageIn(_In):
+    text: str = Field(min_length=1, max_length=4000)
+    request_id: str | None = Field(None, pattern=_ID)
+
+    _strip = field_validator("text", mode="before")(_stripped)
+
+
+class ResumeIn(_In):
+    answer: str = Field(min_length=1, max_length=2000)
+
+    _strip = field_validator("answer", mode="before")(_stripped)
+
+
+class ExportIn(_In):
+    format: Literal["pptx", "pdf"]
+    request_ids: list[str] | None = Field(None, min_length=1, max_length=20)
+
+    @field_validator("request_ids")
+    @classmethod
+    def _ids(cls, v: list[str] | None) -> list[str] | None:
+        import re
+
+        if v is not None and not all(re.match(_ID, x) for x in v):
+            raise ValueError("request ids must match " + _ID)
+        return v
+
+
+class ExportOut(_Out):
+    request_id: str
+    message: str | None
+    files: list[FileOut]
+
+
+class FeedbackIn(_In):
+    request_id: str = Field(pattern=_ID)
+    rating: Literal[1, -1]
+    comment: str | None = Field(None, max_length=2000)
+
+
+class FeedbackOut(_Out):
+    request_id: str
+    rating: int
+    comment: str | None
+
+
+# ------------------------------------------------------------------------------------ SSE events
+class ProgressEvent(_Out):
+    step: str
+    label: str
+
+
+class ClarificationEvent(_Out):
+    request_id: str
+    question: PendingQuestion
+
+
+class AnswerEvent(_Out):
+    request_id: str
+    status: Literal["answered", "exported", "summarized"]
+    answer: str | None
+    trace: dict[str, Any] | None = None
+    files: list[FileOut] = Field(default_factory=list)
+
+
+class NotDocumentedEvent(_Out):
+    request_id: str
+    message: str | None
+
+
+class ErrorEvent(_Out):
+    code: str
+    message: str
+    request_id: str | None
+
+
+class DoneEvent(_Out):
+    request_id: str | None
+    status: str
+    context_tokens: int | None = None
+
+
+EVENT_MODELS: dict[str, type[BaseModel]] = {
+    "progress": ProgressEvent, "clarification": ClarificationEvent, "answer": AnswerEvent,
+    "not_documented": NotDocumentedEvent, "error": ErrorEvent, "done": DoneEvent,
+}
+
+
+# ------------------------------------------------------------------------------------ admin
+class OntologyOut(_Out):
+    status: Literal["ok", "issues"]
+    ontology_name: str
+    ontology_version: str
+    data_mode: Literal["local_mirror", "fabric"]
+    data_through: str | None
+    findings: int
+    waived: int
+    unwaived: list[str]
+    stale_waivers: list[str]
+    index_mode: Literal["vector", "keyword_only"]
+    index_documents: int | None
+
+
+class ConfigOut(_Out):
+    environment: Literal["local", "azure"]
+    api_version: str
+    settings: dict[str, Any]
+    prompt_versions: dict[str, str]
+    ontology: OntologyOut | None
+
+
+class BacklogOut(_Out):
+    id: int
+    session_id: str
+    requested_concept: str
+    reason: str | None
+    suggested_object: str | None
+    status: Literal["open", "accepted", "rejected", "done"]
+    triage_note: str | None
+    triaged_by: str | None
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class BacklogPatchIn(_In):
+    status: Literal["open", "accepted", "rejected", "done"]
+    note: str | None = Field(None, max_length=2000)
+
+
+class AdminFeedbackOut(_Out):
+    id: int
+    user_id: str
+    session_id: str
+    request_id: str
+    rating: int
+    comment: str | None
+    created_at: datetime
+
+
+class AdminSessionOut(_Out):
+    session_id: str
+    user_id: str
+    title: str | None
+    created_at: datetime
+    last_activity_at: datetime
+    deleted_at: datetime | None
+    turns: int
+    summary_status: str | None
+    summary_text: str | None
+
+
+class RetryOut(_Out):
+    submitted: list[str]
+
+
+class PurgeOut(_Out):
+    sessions: int
+    checkpoint_threads: int
+    snapshots: int
+    result_dirs: int
+    retention_days: int
+
+
+class ReindexOut(_Out):
+    status: Literal["current", "rebuild_required"]
+    index_mode: Literal["vector", "keyword_only"]
+    index_documents: int | None
+    action: str | None
+
+
+class EvalOut(_Out):
+    metrics: dict[str, Any]
+
+
+class StatusOut(_Out):
+    status: str

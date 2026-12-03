@@ -37,7 +37,7 @@ def _spec_validator(tool: str) -> Draft202012Validator:
 
 def test_the_tools_the_api_calls_exist_and_are_read_only() -> None:
     expected = {"resolve_ontology", "describe_object", "validate_sql", "execute_readonly_sql",
-                "execute_documented_procedure", *REPORT_TOOLS}
+                "execute_documented_procedure", *REPORT_TOOLS, "ontology_status"}
     assert set(TOOLS) == expected
     assert all(TOOLS[t]["annotations"].get("readOnlyHint") for t in expected)
 

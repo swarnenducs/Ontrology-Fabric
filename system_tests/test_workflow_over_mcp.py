@@ -126,7 +126,7 @@ def test_question_to_answer_and_pdf_over_mcp(workflow: Workflow, tmp_path: Path)
     export = workflow.run_turn("sys-1", "user-1", "Export these prices to PDF")
     assert export.status == "exported", export.answer
     (info,) = export.files
-    pdf = (tmp_path / "exports" / "sys-1" / f"{info['file_id']}.pdf").read_bytes()
+    pdf = (tmp_path / "exports" / "user-1" / "sys-1" / f"{info['file_id']}.pdf").read_bytes()  # <user>/<session>/
     assert pdf.startswith(b"%PDF") and info["pages"] >= 2
 
 

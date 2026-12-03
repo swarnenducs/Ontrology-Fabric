@@ -26,7 +26,7 @@ from fabric_mcp.tools.models import ReportDocumentSpec, ReportResult
 pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 
 TOOLS = {"resolve_ontology", "describe_object", "validate_sql", "execute_readonly_sql",
-         "execute_documented_procedure", "generate_ppt_report", "generate_pdf_report"}
+         "execute_documented_procedure", "generate_ppt_report", "generate_pdf_report", "ontology_status"}
 Q1 = "What is the agreement price for each product on agreement 0000012345?"
 PRICE_SQL = ("SELECT TOP (500) i.AGREEMENT_NUM, i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT "
              "FROM dbo.fact_agreement_item AS i WHERE i.AGREEMENT_NUM = '0000012345' AND i.CONDITION_TYPE = 'ZBPR' "
@@ -48,7 +48,7 @@ async def call(server, tool: str, args: dict, raise_on_error: bool = True):
         return await c.call_tool(tool, args, raise_on_error=raise_on_error)
 
 
-async def test_seven_read_only_tools_with_schemas(server) -> None:
+async def test_read_only_tools_with_schemas(server) -> None:
     async with Client(server) as c:
         tools = {t.name: t for t in await c.list_tools()}
     assert set(tools) == TOOLS
@@ -56,6 +56,13 @@ async def test_seven_read_only_tools_with_schemas(server) -> None:
         assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False
         assert t.output_schema and t.output_schema.get("type") == "object", t.name
         assert t.description
+
+
+async def test_ontology_status(server, ontology: Ontology) -> None:
+    out = (await call(server, "ontology_status", {})).structured_content
+    assert out["status"] == "ok" and out["ontology_version"] == ontology.body.version
+    assert out["findings"] == len(ontology.integrity.findings) and out["unwaived"] == []
+    assert out["index_mode"] == "keyword_only" and out["data_mode"] == "local_mirror"
 
 
 async def test_resolve_ontology(server) -> None:

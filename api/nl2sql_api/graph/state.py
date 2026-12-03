@@ -43,6 +43,9 @@ class GraphState(TypedDict, total=False):
     question: str
     request_id: str
     started_at: float
+    forced_intent: str | None  # set by the API's export route: skip the intent model
+    forced_formats: list[str] | None
+    export_request_ids: list[str] | None  # restrict an export to these results
     intent: str | None
     export_formats: list[str]
     mcp_context: dict[str, Any] | None

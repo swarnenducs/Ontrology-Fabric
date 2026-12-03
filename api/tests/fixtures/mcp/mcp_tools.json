@@ -1113,6 +1113,103 @@
       "type": "object"
     }
   },
+  "ontology_status": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "The loaded ontology's version and integrity report (findings, waivers) and the state of the\nretrieval index. For the API's admin and health routes; nothing is re-read or rebuilt.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": false,
+      "description": "What the API's admin routes show about the ontology (``/admin/ontology/integrity``, deep health).\nFindings are short strings (check/code/subject and location), never data.",
+      "properties": {
+        "data_mode": {
+          "enum": [
+            "local_mirror",
+            "fabric"
+          ],
+          "type": "string"
+        },
+        "data_through": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "findings": {
+          "type": "integer"
+        },
+        "index_documents": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index_mode": {
+          "enum": [
+            "vector",
+            "keyword_only"
+          ],
+          "type": "string"
+        },
+        "ontology_name": {
+          "type": "string"
+        },
+        "ontology_version": {
+          "type": "string"
+        },
+        "stale_waivers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "issues"
+          ],
+          "type": "string"
+        },
+        "unwaived": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "waived": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "ontology_name",
+        "ontology_version",
+        "data_mode",
+        "findings",
+        "waived",
+        "index_mode"
+      ],
+      "type": "object"
+    }
+  },
   "resolve_ontology": {
     "annotations": {
       "destructiveHint": false,

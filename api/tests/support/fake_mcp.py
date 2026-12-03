@@ -22,6 +22,7 @@ from nl2sql_api.graph.mcp_gateway import (
     McpError,
     ProcedureOut,
     QueryOut,
+    OntologyStatusOut,
     ReportFileOut,
     ResolveOut,
     ValidateOut,
@@ -103,6 +104,12 @@ def report_file(fmt: str, spec: dict[str, Any]) -> dict[str, Any]:
             "content_base64": base64.b64encode(content).decode()}
 
 
+def status_ok(**kw: Any) -> dict[str, Any]:
+    return {"status": "ok", "ontology_name": "fabric_gold", "ontology_version": "1.0", "data_mode": "local_mirror",
+            "data_through": "2026-10-19", "findings": 3, "waived": 3, "unwaived": [], "stale_waivers": [],
+            "index_mode": "vector", "index_documents": 120, **kw}
+
+
 class FakeMcp:
     def __init__(self) -> None:
         self.scripts: dict[str, deque] = defaultdict(deque)
@@ -153,3 +160,6 @@ class FakeMcp:
             {"spec": spec, "results": results})]
         assert not errors, f"{tool} input breaks the MCP input schema: {errors[:3]}"
         return ReportFileOut.model_validate(self._reply(tool, {"spec": spec, "results": results}, report_file(fmt, spec)))
+
+    def ontology_status(self):
+        return OntologyStatusOut.model_validate(self._reply("ontology_status", {}, status_ok()))

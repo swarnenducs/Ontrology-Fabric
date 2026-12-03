@@ -12,11 +12,12 @@ from contextlib import contextmanager
 from datetime import timedelta
 from typing import Callable, Iterator
 
-from sqlalchemy import or_, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from nl2sql_api.config import Settings
-from nl2sql_api.db.session_models import ChatSession, utcnow
+from nl2sql_api.db.session_models import ChatSession, ContextSnapshot, utcnow
+from nl2sql_api.graph.context import request_id_of, role_of, text_of
 from nl2sql_api.graph.workflow import TurnOutcome, Workflow
 from nl2sql_api.services.context_service import SummaryResult, SummaryService
 from nl2sql_api.services.history_service import HistoryService, SessionNotFound
@@ -40,8 +41,8 @@ class ChatService:
         self.summaries = summaries
 
     # ------------------------------------------------------------------ lock
-    @contextmanager
-    def session_lock(self, user_id: str, session_id: str) -> Iterator[None]:
+    def acquire(self, user_id: str, session_id: str) -> str:
+        """Take the session's lease or raise ``SessionNotFound`` / ``SessionBusy``. Pair with ``release``."""
         token, now = str(uuid.uuid4()), utcnow()
         with self.sessions.begin() as db:
             taken = db.execute(update(ChatSession).where(
@@ -52,13 +53,20 @@ class ChatService:
         if taken != 1:
             self.history.check(user_id, session_id)  # SessionNotFound wins over busy: never reveal others' sessions
             raise SessionBusy(session_id)
+        return token
+
+    def release(self, session_id: str, token: str) -> None:
+        with self.sessions.begin() as db:
+            db.execute(update(ChatSession).where(ChatSession.session_id == session_id, ChatSession.lock_token == token)
+                       .values(lock_token=None, locked_until=None))
+
+    @contextmanager
+    def session_lock(self, user_id: str, session_id: str) -> Iterator[None]:
+        token = self.acquire(user_id, session_id)
         try:
             yield
         finally:
-            with self.sessions.begin() as db:
-                db.execute(update(ChatSession).where(ChatSession.session_id == session_id,
-                                                     ChatSession.lock_token == token)
-                           .values(lock_token=None, locked_until=None))
+            self.release(session_id, token)
 
     # ------------------------------------------------------------------ turns
     def send(self, user_id: str, session_id: str, text: str, *, request_id: str | None = None,
@@ -68,6 +76,38 @@ class ChatService:
             raise ValueError("empty message")
         with self.session_lock(user_id, session_id):
             return self.workflow.run_turn(session_id, user_id, text, request_id=request_id, on_step=on_step)
+
+    def export(self, user_id: str, session_id: str, fmt: str, request_ids: list[str] | None = None) -> TurnOutcome:
+        """``POST /exports``: the export branch of the workflow, chosen directly (no intent model), so the
+        file is planned, rendered, stored and logged exactly as a chat export."""
+        intent = {"pptx": "export_ppt", "pdf": "export_pdf"}[fmt]
+        label = f"Export {'the selected results' if request_ids else 'the session results'} to {fmt.upper()}"
+        with self.session_lock(user_id, session_id):
+            return self.workflow.run_turn(session_id, user_id, label, forced_intent=intent,
+                                          export_formats=[fmt], export_request_ids=request_ids)
+
+    # ------------------------------------------------------------------ reads (checkpointer)
+    def _state(self, user_id: str, session_id: str) -> dict:
+        self.history.check(user_id, session_id)
+        return self.workflow.graph.get_state(self.workflow.config(session_id, user_id)).values or {}
+
+    def messages(self, user_id: str, session_id: str) -> dict:
+        """``GET /messages``: the conversation as the checkpointer holds it (compacted turns are folded into
+        ``running_summary``) and the question the session waits on, if any (for Resume)."""
+        state = self._state(user_id, session_id)
+        return {"messages": [{"id": m.id, "role": role_of(m), "text": text_of(m), "request_id": request_id_of(m)}
+                             for m in state.get("messages", [])],
+                "running_summary": state.get("running_summary") or None,
+                "pending": self.workflow.pending(session_id, user_id)}
+
+    def context_info(self, user_id: str, session_id: str) -> dict:
+        """``GET /context``: what the UI's context meter shows (API-05)."""
+        state = self._state(user_id, session_id)
+        with self.sessions() as db:
+            last = db.scalar(select(func.max(ContextSnapshot.created_at)).where(ContextSnapshot.session_id == session_id))
+        return {"context_tokens": int(state.get("context_tokens") or 0), "budget_tokens": self.s.CONTEXT_MAX_TOKENS,
+                "compact_at_tokens": self.s.compact_at_tokens, "compaction_count": int(state.get("compaction_count") or 0),
+                "compaction_failed": bool(state.get("compaction_failed")), "last_snapshot_at": last}
 
     def pending_question(self, user_id: str, session_id: str) -> dict | None:
         self.history.check(user_id, session_id)

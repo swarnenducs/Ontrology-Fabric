@@ -92,8 +92,11 @@ class Workflow:
         return snap.interrupts[0].value if snap.interrupts else None
 
     def run_turn(self, session_id: str, user_id: str, question: str, request_id: str | None = None,
-                 on_step: Callable[[str], None] | None = None) -> TurnOutcome:
-        payload: dict[str, Any] = {"question": question}
+                 on_step: Callable[[str], None] | None = None, *, forced_intent: str | None = None,
+                 export_formats: list[str] | None = None, export_request_ids: list[str] | None = None) -> TurnOutcome:
+        # The forced fields are always written (None by default) so a value never leaks into the next turn.
+        payload: dict[str, Any] = {"question": question, "forced_intent": forced_intent,
+                                   "forced_formats": export_formats, "export_request_ids": export_request_ids}
         if request_id:
             payload["request_id"] = request_id
         return self._run(payload, session_id, user_id, on_step)

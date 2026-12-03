@@ -191,3 +191,23 @@ class ReportFile(_Model):
     sha256: str
     pages: int  # slides or PDF pages
     content_base64: str
+
+
+# --------------------------------------------------------------------------- ontology_status
+
+
+class OntologyStatusOutput(_Model):
+    """What the API's admin routes show about the ontology (``/admin/ontology/integrity``, deep health).
+    Findings are short strings (check/code/subject and location), never data."""
+
+    status: Literal["ok", "issues"]  # issues: unwaived findings or stale waivers
+    ontology_name: str
+    ontology_version: str
+    data_mode: Literal["local_mirror", "fabric"]
+    data_through: str | None = None
+    findings: int
+    waived: int
+    unwaived: list[str] = Field(default_factory=list)
+    stale_waivers: list[str] = Field(default_factory=list)
+    index_mode: Literal["vector", "keyword_only"]
+    index_documents: int | None = None

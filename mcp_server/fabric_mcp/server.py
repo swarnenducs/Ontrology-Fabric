@@ -1,10 +1,11 @@
-"""The FastMCP server (plan.md §10): the seven tools the API's workflow calls.
+"""The FastMCP server (plan.md §10): the seven tools the API's workflow calls, plus ``ontology_status`` for the
+API's admin routes.
 
     python -m fabric_mcp.server          # streamable HTTP at http://MCP_HOST:MCP_PORT/MCP_PATH
 
 Tools (all read-only; none changes data):
   resolve_ontology, describe_object, validate_sql, execute_readonly_sql, execute_documented_procedure,
-  generate_ppt_report, generate_pdf_report
+  generate_ppt_report, generate_pdf_report, ontology_status
 
 Expected outcomes come back as a ``status`` in the result. Tool errors are only for broken input; any
 unexpected exception is reported as a generic error (``mask_error_details``) and logged here.
@@ -43,6 +44,7 @@ from fabric_mcp.tools.models import (
     ClarificationIn,
     DescribeObjectOutput,
     GroundingFlags,
+    OntologyStatusOutput,
     ProcedureOutput,
     QueryOutput,
     ReportDocumentSpec,
@@ -228,6 +230,22 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         Ends with Definitions & Method; every page has the confidentiality footer. Returns the file (base64)."""
         return _report("generate_pdf_report", lambda s, r: build_pdf(
             s, r, data_mode=mode, footer=settings.REPORT_CONFIDENTIALITY_TEXT), spec, results)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def ontology_status() -> OntologyStatusOutput:
+        """The loaded ontology's version and integrity report (findings, waivers) and the state of the
+        retrieval index. For the API's admin and health routes; nothing is re-read or rebuilt."""
+        rep = onto.integrity
+        index = getattr(retriever, "index", None)
+        try:
+            documents = index.collection.count() if index is not None else None
+        except Exception:  # noqa: BLE001 - a broken index is reported, not raised
+            documents = None
+        return OntologyStatusOutput(
+            status="ok" if rep.ok else "issues", ontology_name=onto.body.name, ontology_version=onto.body.version,
+            data_mode=mode, data_through=data_through, findings=len(rep.findings), waived=len(rep.waived),
+            unwaived=[str(f) for f in rep.unwaived], stale_waivers=[str(w) for w in rep.stale_waivers],
+            index_mode="vector" if index is not None else "keyword_only", index_documents=documents)
 
     return mcp
 

@@ -14,8 +14,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from nl2sql_api.config import Settings
+from nl2sql_api.paths import path_segment
 from nl2sql_api.db.session_models import (
     TITLE,
+    AnswerFeedback,
     ChatSession,
     ChatSessionLog,
     ContextSnapshot,
@@ -114,7 +116,8 @@ class HistoryService:
         with self.sessions() as db:
             return self._view(db, self.owned(db, user_id, session_id))
 
-    def list_sessions(self, user_id: str, query: str | None = None, limit: int = 50) -> list[SessionView]:
+    def list_sessions(self, user_id: str, query: str | None = None, limit: int = 50,
+                      offset: int = 0) -> list[SessionView]:
         """The user's sessions, most recent activity first; ``query`` searches titles and summaries."""
         with self.sessions() as db:
             stmt = select(ChatSession).where(ChatSession.user_id == user_id, ChatSession.deleted_at.is_(None))
@@ -122,7 +125,8 @@ class HistoryService:
                 like = f"%{query.strip()}%"
                 stmt = stmt.outerjoin(SessionSummary, SessionSummary.session_id == ChatSession.session_id).where(
                     or_(ChatSession.title.ilike(like), SessionSummary.summary_text.ilike(like)))
-            rows = db.scalars(stmt.order_by(ChatSession.last_activity_at.desc()).limit(limit)).all()
+            rows = db.scalars(stmt.order_by(ChatSession.last_activity_at.desc(), ChatSession.session_id)
+                              .offset(offset).limit(limit)).all()
             return [self._view(db, r) for r in rows]
 
     def turns(self, user_id: str, session_id: str) -> list[TurnView]:
@@ -134,6 +138,45 @@ class HistoryService:
             return [TurnView(r.request_id, r.user_prompt, r.answer_text, r.intent, r.grounding_status, r.row_count,
                              r.created_at) for r in rows]
 
+    def detail(self, user_id: str, session_id: str) -> dict[str, Any]:
+        """``GET /v1/sessions/{id}``: the view plus the summary's state, the objects used and the files."""
+        with self.sessions() as db:
+            row = self.owned(db, user_id, session_id)
+            view = self._view(db, row)
+            summary = db.scalars(select(SessionSummary).where(SessionSummary.session_id == session_id)).first()
+            snapshot_at = db.scalar(select(func.max(ContextSnapshot.created_at))
+                                    .where(ContextSnapshot.session_id == session_id))
+            objects: set[str] = set()
+            for used in db.scalars(select(ChatSessionLog.objects_used).where(ChatSessionLog.session_id == session_id)):
+                objects.update(str(o) for o in used or [])
+            files = [{"file_id": f.file_id, "format": f.format, "request_ids": list(f.request_ids or []),
+                      "created_at": f.created_at}
+                     for f in db.scalars(select(ExportFile).where(ExportFile.session_id == session_id)
+                                         .order_by(ExportFile.created_at))]
+        return {"view": view, "objects_used": sorted(objects), "files": files, "last_snapshot_at": snapshot_at,
+                "summary_status": summary.status if summary else None,
+                "summary_covered_through": summary.covered_through_request_id if summary else None}
+
+    def add_feedback(self, user_id: str, session_id: str, request_id: str, rating: int,
+                     comment: str | None = None) -> AnswerFeedback:
+        """A 👍/👎 on one answer of the session; rating again replaces the earlier one. An unknown
+        ``request_id`` (or one of another session) is ``SessionNotFound`` (API-07)."""
+        with self.sessions.begin() as db:
+            self.owned(db, user_id, session_id)
+            turn = db.scalar(select(ChatSessionLog.id).where(ChatSessionLog.session_id == session_id,
+                                                             ChatSessionLog.request_id == request_id))
+            if turn is None:
+                raise SessionNotFound(request_id)
+            row = db.scalars(select(AnswerFeedback).where(AnswerFeedback.user_id == user_id,
+                                                         AnswerFeedback.request_id == request_id)).first()
+            if row is None:
+                row = AnswerFeedback(user_id=user_id, session_id=session_id, request_id=request_id, rating=rating)
+                db.add(row)
+            row.rating, row.comment, row.created_at = rating, comment or None, utcnow()
+            db.flush()
+            db.expunge(row)
+            return row
+
     def export_file(self, user_id: str, file_id: str) -> tuple[Path, ExportFile]:
         """The file behind ``/v1/exports/{file_id}``: owner-checked, never a client-supplied path (SEC-08)."""
         with self.sessions() as db:
@@ -142,8 +185,9 @@ class HistoryService:
                 raise SessionNotFound(file_id)
             self.owned(db, user_id, row.session_id)
             db.expunge(row)
-        root = self.s.resolve(self.s.EXPORTS_DIR).resolve()
-        path = (root / row.rel_path).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
+        # only from EXPORTS_DIR/<user>/<session>/ (SEC-08), whatever rel_path says
+        folder = (self.s.resolve(self.s.EXPORTS_DIR) / path_segment(user_id) / path_segment(row.session_id)).resolve()
+        path = (self.s.resolve(self.s.EXPORTS_DIR) / row.rel_path).resolve()
+        if path.parent != folder or not path.is_file():
             raise SessionNotFound(file_id)
         return path, row
