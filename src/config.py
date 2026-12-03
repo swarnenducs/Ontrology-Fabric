@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     OVERLAYS_DIR: Path = Path("ontology/overlays")
     ONTOLOGY_WAIVERS_PATH: Path = Path("ontology/waivers.yml")
     CHROMA_PATH: Path = Path("data/chroma_ontology_db")
+    CHROMA_COLLECTION: str = Field("fabric_gold_ontology", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{1,510}[A-Za-z0-9]$")
+    # Vector hits farther than this cosine distance are dropped (distance = 1 - similarity; plan.md §6.2).
+    RETRIEVAL_MAX_DISTANCE: float = Field(0.75, gt=0.0, le=2.0)
     EXPORTS_DIR: Path = Path("data/exports")
     RESULTS_DIR: Path = Path("data/results")
 
