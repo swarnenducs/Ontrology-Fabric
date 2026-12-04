@@ -17,6 +17,7 @@ from nl2sql_api.graph.workflow import TurnOutcome
 from nl2sql_api.rest.auth import Principal, rate_limited
 from nl2sql_api.rest.deps import current_user, services
 from nl2sql_api.rest.errors import ApiError
+from nl2sql_api.graph.request_log import request_log_document
 from nl2sql_api.rest.schemas import (
     AnswerEvent,
     AnswerPayload,
@@ -35,6 +36,7 @@ from nl2sql_api.rest.schemas import (
     MessagesOut,
     NotDocumentedEvent,
     ProgressEvent,
+    RequestApiLogEntry,
     ResultOut,
     ResumeIn,
     SessionCreateIn,
@@ -108,15 +110,24 @@ def _calls(o: TurnOutcome) -> list[CallLogEntry]:
     return out
 
 
+def _log_fields(o: TurnOutcome) -> tuple[list[RequestApiLogEntry], dict[str, Any]]:
+    doc = request_log_document(
+        o.request_id, o.calls or [],
+        question=None, answer=o.answer, status=o.status)
+    api = [RequestApiLogEntry.model_validate(e) for e in doc.get("api") or []]
+    return api, doc
+
+
 def outcome_events(o: TurnOutcome) -> Iterator[str]:
     payload = _payload(o)
     calls = _calls(o)
+    api, log_doc = _log_fields(o)
     if o.status == "needs_input":
         yield sse("clarification", ClarificationEvent(request_id=o.request_id, question=o.question or {},
-                                                      payload=payload, calls=calls))
+                                                      payload=payload, calls=calls, api=api, log=log_doc))
     elif o.status == "not_documented":
         yield sse("not_documented", NotDocumentedEvent(request_id=o.request_id, message=o.answer, payload=payload,
-                                                       calls=calls))
+                                                       calls=calls, api=api, log=log_doc))
     elif o.status in ("answered", "exported", "summarized"):
         files = [file_out(f) for f in o.files]
         yield sse("answer", AnswerEvent(
@@ -125,10 +136,10 @@ def outcome_events(o: TurnOutcome) -> Iterator[str]:
             payload_version=(payload.payload_version if payload else None),
             blocks=(payload.blocks if payload else None),
             as_of=(payload.as_of if payload else (o.trace or {}).get("as_of") if o.trace else None),
-            calls=calls))
+            calls=calls, api=api, log=log_doc))
     else:  # failed | unavailable: the workflow's message is written for the user
         yield sse("error", ErrorEvent(code=o.status, message=o.answer or "The question could not be answered.",
-                                      request_id=o.request_id, payload=payload, calls=calls))
+                                      request_id=o.request_id, payload=payload, calls=calls, api=api, log=log_doc))
     yield sse("done", DoneEvent(request_id=o.request_id, status=o.status, context_tokens=o.context_tokens))
 
 

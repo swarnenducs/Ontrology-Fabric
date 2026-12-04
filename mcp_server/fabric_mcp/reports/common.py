@@ -28,8 +28,70 @@ class ChartData:
     total: int
 
 
+def _column_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+_TOKEN_ALIASES = {
+    "prod": {"product", "prod"},
+    "product": {"product", "prod"},
+    "num": {"num", "number", "no"},
+    "number": {"num", "number", "no"},
+    "amt": {"amt", "amount"},
+    "amount": {"amt", "amount"},
+    "qty": {"qty", "quantity"},
+    "quantity": {"qty", "quantity"},
+}
+
+
+def _column_tokens(name: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in re.findall(r"[a-z0-9]+", name.lower()):
+        tokens.update(_TOKEN_ALIASES.get(raw, {raw}))
+        tokens.add(raw)
+    return tokens
+
+
+def resolve_column(name: str | None, columns: list[str]) -> str | None:
+    """Map a planner label (display name / case variant) onto an exact result column."""
+    if not name:
+        return None
+    if name in columns:
+        return name
+    by_lower = {c.lower(): c for c in columns}
+    if name.lower() in by_lower:
+        return by_lower[name.lower()]
+    by_norm = {_column_key(c): c for c in columns}
+    key = _column_key(name)
+    if key in by_norm:
+        return by_norm[key]
+    # Unique containment (punctuation-stripped) when unambiguous.
+    hits = [c for c in columns if key and (key in _column_key(c) or _column_key(c) in key)]
+    if len(hits) == 1:
+        return hits[0]
+    # Token overlap for display names ("Product Number" → AGREEMENT_PROD_NUM).
+    want = _column_tokens(name)
+    if len(want) < 2:
+        return None
+    scored: list[tuple[int, str]] = []
+    for c in columns:
+        overlap = len(want & _column_tokens(c))
+        if overlap >= 2:
+            scored.append((overlap, c))
+    if not scored:
+        return None
+    scored.sort(key=lambda t: (-t[0], len(t[1])))
+    top = scored[0][0]
+    tops = [c for o, c in scored if o == top]
+    return tops[0] if len(tops) == 1 else None
+
+
 def check_plan(spec: ReportDocumentSpec, results: list[ReportResult]) -> dict[str, ReportResult]:
-    """Every table/chart section points at a supplied result; chart columns exist and are numeric."""
+    """Every table/chart section points at a supplied result; chart columns exist and are numeric.
+
+    Chart x/y labels from the planner are rewritten in-place to the exact result column names when a
+    unique match exists (case / punctuation / display-name variants).
+    """
     by_id: dict[str, ReportResult] = {}
     for r in results:
         if r.request_id in by_id:
@@ -44,16 +106,22 @@ def check_plan(spec: ReportDocumentSpec, results: list[ReportResult]) -> dict[st
         if s.kind == "chart":
             chart = s.chart
             assert chart is not None  # the model guarantees it
-            if chart.x not in res.columns:
+            x = resolve_column(chart.x, res.columns)
+            if x is None:
                 raise ReportInputError(f"chart '{s.heading}': x column {chart.x!r} is not in result {res.request_id}")
+            chart.x = x
             if not chart.y:
                 raise ReportInputError(f"chart '{s.heading}' needs at least one y column")
+            resolved_y: list[str] = []
             for y in chart.y:
-                if y not in res.columns:
+                ry = resolve_column(y, res.columns)
+                if ry is None:
                     raise ReportInputError(f"chart '{s.heading}': y column {y!r} is not in result {res.request_id}")
-                i = res.columns.index(y)
+                i = res.columns.index(ry)
                 if any(not _is_number(row[i]) for row in res.rows if row[i] is not None):
-                    raise ReportInputError(f"chart '{s.heading}': column {y!r} is not numeric")
+                    raise ReportInputError(f"chart '{s.heading}': column {ry!r} is not numeric")
+                resolved_y.append(ry)
+            chart.y = resolved_y
             if chart.type == "pie" and len(chart.y) != 1:
                 raise ReportInputError(f"pie chart '{s.heading}' takes exactly one y column")
     return by_id

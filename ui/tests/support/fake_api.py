@@ -185,11 +185,16 @@ class FakeApi:
             {"seq": 6, "kind": "mcp", "name": "execute_readonly_sql", "duration_ms": 30, "status": "ok"},
             {"seq": 7, "kind": "llm", "name": "ANSWER_SYNTHESIS_PROMPT", "duration_ms": 150, "status": "ok"},
         ]
+        api = [{"endpoint": f"{c['kind']}/{c['name']}",
+                "logs": {k: v for k, v in c.items() if k not in ("kind", "name")}} for c in calls]
+        log_doc = {"request_id": rid, "api": api, "latency_ms": 735}
         for t in s["turns"]:
             if t["request_id"] == rid:
                 t["calls"] = calls
                 t["latency_ms"] = 735
-        return {"request_id": rid, "status": "answered", "answer": answer, "trace": trace, "files": [], "calls": calls}
+                t["log"] = log_doc
+        return {"request_id": rid, "status": "answered", "answer": answer, "trace": trace, "files": [],
+                "calls": calls, "api": api, "log": log_doc}
 
     def _run(self, sid: str, question: str, resume: dict[str, Any] | None = None) -> list[tuple[str, dict]]:
         s = self.sessions[sid]
@@ -334,12 +339,20 @@ class FakeApi:
             turn = next((t for t in s["turns"] if t["request_id"] == rest[1]), None)
             if turn is None:
                 return self._error(request, 404, "not_found", "Not found.")
+            calls = list(turn.get("calls") or [])
+            log_doc = turn.get("log") or {
+                "request_id": rest[1],
+                "api": [{"endpoint": f"{c.get('kind')}/{c.get('name')}",
+                         "logs": {k: v for k, v in c.items() if k not in ("kind", "name")}} for c in calls],
+                "latency_ms": turn.get("latency_ms"),
+            }
             return self._json(request, 200, {
                 "request_id": rest[1], "question": turn.get("question") or "",
                 "answer": next((m["text"] for m in s["messages"] if m.get("request_id") == rest[1]
                                 and m.get("role") == "assistant"), None),
                 "intent": "analytics", "status": "answered" if turn.get("rows") else None,
-                "latency_ms": turn.get("latency_ms"), "calls": list(turn.get("calls") or [])})
+                "latency_ms": turn.get("latency_ms"), "calls": calls,
+                "api": log_doc.get("api") or [], "log": log_doc})
         if action == "results":
             turn = next((t for t in s["turns"] if t["request_id"] == rest[1] and t.get("rows")), None)
             if turn is None:

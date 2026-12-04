@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 Q1 = "What is the agreement price for each product on agreement 0000012345?"
 # positions in UiController.render(...)
 CHAT, STATE, MSG, BTN0 = 0, 1, 2, 3
-RESULTS, NOTE, SQL, TRACE, CALLS, DOWNLOADS, METER, HISTORY, CARD, HEADER = range(9, 19)
+RESULTS, NOTE, SQL, TRACE, CALLS, REQ_PICK, REQ_LOG, DOWNLOADS, METER, HISTORY, CARD, HEADER, ENV, ACTIVITY = range(9, 23)
 
 
 def last(gen) -> tuple:
@@ -45,15 +45,23 @@ def test_ui01_ask_streams_progress_then_answer_with_details(controller: UiContro
     assert progress[0]["metadata"]["status"] == "pending"
     assert any("Finding the documented data" in p["content"] for p in progress)
     out = frames[-1]
-    assert out[CHAT][0] == {"role": "user", "content": Q1}
-    assert out[CHAT][1]["metadata"] == {"title": "Steps", "status": "done"} and out[CHAT][1]["content"].count("✓") == 4
-    assert out[CHAT][2]["content"] == "3 products are priced on agreement 0000012345."
+    assert out[CHAT][0]["role"] == "user" and out[CHAT][0]["content"].startswith(Q1)
+    assert "`req " in out[CHAT][0]["content"] and "req " in out[CHAT][0]["metadata"]["title"]
+    steps = out[CHAT][1]
+    assert steps["metadata"] == {"title": "Steps", "status": "done"} and steps["content"].count("✓") >= 4
+    assert "**API hits**" in steps["content"] and "POST /v1/sessions" in steps["content"]
+    assert out[CHAT][2]["content"].startswith("3 products are priced on agreement 0000012345.")
     assert out[RESULTS]["value"]["headers"] == ["AGREEMENT_PROD_NUM", "AGREEMENT_DERIVED_EA_AMOUNT"]
     assert len(out[RESULTS]["value"]["data"]) == 3 and out[NOTE] == "Showing 3 of 3 row(s)."
     assert out[SQL].startswith("SELECT TOP (500)")
     assert "`dbo.fact_agreement_item`" in out[TRACE] and "as of **2026-10-19**" in out[TRACE]
     assert "`INTENT_ROUTER_PROMPT`" in out[CALLS] and "`resolve_ontology`" in out[CALLS]
-    assert "LOCAL" in out[HEADER] and "as of 2026-10-19" in out[HEADER] and "local-dev" in out[HEADER]
+    assert '"request_id"' in out[REQ_LOG] and "llm/INTENT_ROUTER_PROMPT" in out[REQ_LOG]
+    assert "url_hit" in out[REQ_LOG] or "POST /v1/sessions" in out[REQ_LOG] or "ui/respond" in out[REQ_LOG]
+    assert out[STATE]["selected_request_id"] and "`req " in out[CHAT][0]["content"]
+    assert "Local" in out[HEADER] and "as of 2026-10-19" in out[HEADER] and "local-dev" in out[HEADER]
+    assert out[ENV]["value"] == "Local"
+    assert "POST /v1/sessions" in out[ACTIVITY] or "Recent hits" in out[ACTIVITY]
     assert "150 / 16,000 tokens" in out[METER]
     assert len(out[HISTORY]["choices"]) == 1 and out[HISTORY]["choices"][0][0].startswith("Today · What is the agre")
     assert all(not out[BTN0 + i]["visible"] for i in range(6))
@@ -76,7 +84,7 @@ def test_ui02_clarify_buttons_resume_the_turn(controller: UiController, fake_api
     assert out[STATE]["pending"]["request_id"]
     out = last(controller.clarify(0, out[STATE]))
     assert ("POST", f"/v1/sessions/{state['session_id']}/resume") in fake_api.calls
-    assert contents(out)[-3] == "agreement price" and contents(out)[-1].startswith("3 products")
+    assert contents(out)[-3].startswith("agreement price") and contents(out)[-1].startswith("3 products")
     assert out[STATE]["pending"] is None and all(not out[BTN0 + i]["visible"] for i in range(6))
     assert out[RESULTS]["value"]["data"]
 

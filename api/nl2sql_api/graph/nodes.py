@@ -187,7 +187,8 @@ class Nodes:
             self._record_call(rid, "mcp", name, started)
             return out
         except McpError as exc:
-            self._record_call(rid, "mcp", name, started, status="error", error=type(exc).__name__)
+            detail = f"{type(exc).__name__}: {str(exc)[:400]}"
+            self._record_call(rid, "mcp", name, started, status="error", error=detail)
             raise _Failed(str(exc)) from exc
 
     # ------------------------------------------------------------------ manage_context (§9.4)

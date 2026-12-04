@@ -7,6 +7,7 @@ turns are Server-Sent Events, read line by line as they arrive.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -62,26 +63,51 @@ def parse_sse(lines: Iterator[str]) -> Iterator[tuple[str, dict[str, Any]]]:
 
 class ApiClient:
     """One client per caller identity. ``token`` returns the current bearer token; ``on_auth_failure`` (local
-    dev tokens) may renew it, after which a refused request is retried once."""
+    dev tokens) may renew it, after which a refused request is retried once.
+
+    ``url_hits`` records each HTTP call as ``{endpoint, logs}`` for the Request logs tab (URL hit).
+    """
 
     def __init__(self, base_url: str, token: Callable[[], str], *, timeout_s: float = 120.0,
                  transport: httpx.BaseTransport | None = None,
                  on_auth_failure: Callable[[], bool] | None = None) -> None:
+        self.base_url = base_url.rstrip("/")
         self.token = token
         self.on_auth_failure = on_auth_failure
-        self.http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout_s, transport=transport)
+        self.http = httpx.Client(base_url=self.base_url, timeout=timeout_s, transport=transport)
+        self.url_hits: list[dict[str, Any]] = []
 
     def close(self) -> None:
         self.http.close()
+
+    def clear_url_hits(self) -> None:
+        self.url_hits = []
+
+    def _record_hit(self, method: str, path: str, *, status: int | str, duration_ms: int,
+                    error: str | None = None) -> None:
+        logs: dict[str, Any] = {"kind": "url_hit", "status": status, "duration_ms": duration_ms,
+                                "base_url": self.base_url}
+        if error:
+            logs["error"] = error
+        self.url_hits.append({"endpoint": f"{method.upper()} {path}", "logs": logs})
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token()}"}
 
     def _send(self, method: str, path: str, **kw: Any) -> httpx.Response:
         for attempt in (1, 2):
-            r = self.http.request(method, path, headers=self._headers(), **kw)
+            started = time.perf_counter()
+            try:
+                r = self.http.request(method, path, headers=self._headers(), **kw)
+            except httpx.HTTPError as exc:
+                self._record_hit(method, path, status="error",
+                                 duration_ms=int((time.perf_counter() - started) * 1000),
+                                 error=type(exc).__name__)
+                raise
             if r.status_code == 401 and attempt == 1 and self.on_auth_failure and self.on_auth_failure():
                 continue
+            self._record_hit(method, path, status=r.status_code,
+                             duration_ms=int((time.perf_counter() - started) * 1000))
             if r.status_code >= 400:
                 raise _error(r)
             return r
@@ -179,13 +205,18 @@ class ApiClient:
     # ------------------------------------------------------------------ streamed turns
     def _stream(self, path: str, body: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
         for attempt in (1, 2):
+            started = time.perf_counter()
             with self.http.stream("POST", path, json=body, headers=self._headers()) as r:
                 if r.status_code == 401 and attempt == 1 and self.on_auth_failure and self.on_auth_failure():
                     continue
                 if r.status_code >= 400:
                     r.read()
+                    self._record_hit("POST", path, status=r.status_code,
+                                     duration_ms=int((time.perf_counter() - started) * 1000))
                     raise _error(r)
                 yield from parse_sse(r.iter_lines())
+                self._record_hit("POST", path, status=r.status_code,
+                                 duration_ms=int((time.perf_counter() - started) * 1000))
                 return
 
     def send(self, session_id: str, text: str) -> Iterator[tuple[str, dict[str, Any]]]:

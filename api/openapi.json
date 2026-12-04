@@ -152,6 +152,13 @@
             ],
             "title": "Answer"
           },
+          "api": {
+            "items": {
+              "$ref": "#/components/schemas/RequestApiLogEntry"
+            },
+            "title": "Api",
+            "type": "array"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -193,6 +200,19 @@
             },
             "title": "Files",
             "type": "array"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Log"
           },
           "payload": {
             "anyOf": [
@@ -516,12 +536,32 @@
       "ClarificationEvent": {
         "additionalProperties": false,
         "properties": {
+          "api": {
+            "items": {
+              "$ref": "#/components/schemas/RequestApiLogEntry"
+            },
+            "title": "Api",
+            "type": "array"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/CallLogEntry"
             },
             "title": "Calls",
             "type": "array"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Log"
           },
           "payload": {
             "anyOf": [
@@ -835,6 +875,13 @@
       "ErrorEvent": {
         "additionalProperties": false,
         "properties": {
+          "api": {
+            "items": {
+              "$ref": "#/components/schemas/RequestApiLogEntry"
+            },
+            "title": "Api",
+            "type": "array"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/CallLogEntry"
@@ -845,6 +892,19 @@
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Log"
           },
           "message": {
             "title": "Message",
@@ -1318,12 +1378,32 @@
       "NotDocumentedEvent": {
         "additionalProperties": false,
         "properties": {
+          "api": {
+            "items": {
+              "$ref": "#/components/schemas/RequestApiLogEntry"
+            },
+            "title": "Api",
+            "type": "array"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/CallLogEntry"
             },
             "title": "Calls",
             "type": "array"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Log"
           },
           "message": {
             "anyOf": [
@@ -1604,6 +1684,26 @@
           "action"
         ],
         "title": "ReindexOut",
+        "type": "object"
+      },
+      "RequestApiLogEntry": {
+        "additionalProperties": false,
+        "description": "One endpoint under a turn's application log JSON (``api[]``).",
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "logs": {
+            "additionalProperties": true,
+            "title": "Logs",
+            "type": "object"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "title": "RequestApiLogEntry",
         "type": "object"
       },
       "ResultOut": {
@@ -2119,6 +2219,13 @@
             ],
             "title": "Answer"
           },
+          "api": {
+            "items": {
+              "$ref": "#/components/schemas/RequestApiLogEntry"
+            },
+            "title": "Api",
+            "type": "array"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/CallLogEntry"
@@ -2147,6 +2254,11 @@
               }
             ],
             "title": "Latency Ms"
+          },
+          "log": {
+            "additionalProperties": true,
+            "title": "Log",
+            "type": "object"
           },
           "question": {
             "title": "Question",

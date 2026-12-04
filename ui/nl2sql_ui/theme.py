@@ -42,6 +42,20 @@ CSS = f"""
   display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8em; font-weight: 600;
   background: #FFFFFF; color: {PURPLE}; margin-left: 8px;
 }}
+.env-badge.env-api {{
+  background: rgba(255,255,255,0.2); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.45);
+}}
+.env-picker {{
+  margin: 8px 0 4px 0;
+}}
+.env-picker label, .env-picker span {{
+  font-size: 0.85em;
+}}
+.api-activity {{
+  font-family: ui-monospace, Consolas, monospace; font-size: 0.82em;
+  color: {PURPLE}; background: #F6EEFA; border: 1px solid #D9BBE9;
+  border-radius: 8px; padding: 8px 12px; margin: 4px 0 10px 0;
+}}
 .status-row {{ margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
 .status-pill {{
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;

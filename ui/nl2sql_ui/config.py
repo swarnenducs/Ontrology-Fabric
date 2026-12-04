@@ -28,8 +28,11 @@ class Settings(BaseSettings):
     )
 
     APP_ENV: AppEnv = "local"
-    API_BASE_URL: str = "http://127.0.0.1:8000"  # the REST API (api/ project)
+    API_BASE_URL: str = "http://127.0.0.1:8000"  # the REST API (api/ project); also the Local target
     API_TIMEOUT_S: int = Field(120, ge=1, le=600)
+    # Optional targets for the header Local / Dev / Prod switcher (blank = that choice is disabled).
+    UI_ENV_DEV_URL: str | None = None
+    UI_ENV_PROD_URL: str | None = None
 
     UI_HOST: str = "127.0.0.1"
     UI_PORT: int = Field(7860, ge=1, le=65535)
@@ -38,6 +41,15 @@ class Settings(BaseSettings):
     UI_REQUIRE_AUTH: bool = False
     UI_MAX_TABLE_ROWS: int = Field(500, ge=1)
     UI_HISTORY_PAGE_SIZE: int = Field(50, ge=1)
+
+    def env_urls(self) -> dict[str, str]:
+        """Targets for the UI env switcher. Local always uses ``API_BASE_URL``."""
+        out = {"Local": self.API_BASE_URL.rstrip("/")}
+        if self.UI_ENV_DEV_URL:
+            out["Dev"] = self.UI_ENV_DEV_URL.rstrip("/")
+        if self.UI_ENV_PROD_URL:
+            out["Prod"] = self.UI_ENV_PROD_URL.rstrip("/")
+        return out
 
     @model_validator(mode="after")
     def _validate_environment(self) -> "Settings":

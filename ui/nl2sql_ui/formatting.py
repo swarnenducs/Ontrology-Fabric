@@ -3,6 +3,7 @@ unit-tested on their own. Chat messages are Gradio's messages format: ``{"role",
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -31,11 +32,74 @@ def user_message(text: str) -> dict[str, Any]:
     return {"role": "user", "content": text}
 
 
-def progress_message(labels: list[str], done: bool) -> dict[str, Any]:
-    """One collapsible message listing the steps of the turn (Gradio ``metadata`` title + status)."""
-    body = "\n".join(f"{'✓' if done or i < len(labels) - 1 else '…'} {label}" for i, label in enumerate(labels))
+def with_request_id(msg: dict[str, Any], request_id: str) -> dict[str, Any]:
+    """Attach the turn UUID so it is visible in the chat bubble (title + footer)."""
+    if not request_id:
+        return msg
+    out = dict(msg)
+    meta = dict(out.get("metadata") or {})
+    title = meta.get("title") or ("You" if out.get("role") == "user" else "Assistant")
+    if "req " not in str(title):
+        meta["title"] = f"{title} · req {request_id[:8]}"
+    out["metadata"] = meta
+    body = str(out.get("content") or "")
+    marker = f"`req {request_id}`"
+    if marker not in body and request_id not in body:
+        out["content"] = f"{body}\n\n{marker}"
+    return out
+
+
+def progress_message(labels: list[str], done: bool, *, api_hits: list[str] | None = None) -> dict[str, Any]:
+    """One collapsible message listing the steps of the turn (Gradio ``metadata`` title + status).
+
+    ``api_hits`` are visible HTTP endpoints the UI is calling / has called for this ask.
+    """
+    lines = [f"{'✓' if done or i < len(labels) - 1 else '…'} {label}" for i, label in enumerate(labels)]
+    if api_hits:
+        lines.append("")
+        lines.append("**API hits**")
+        lines.extend(f"- `{h}`" for h in api_hits)
+    body = "\n".join(lines)
     return {"role": "assistant", "content": body or "…",
             "metadata": {"title": "Steps" if done else "Working…", "status": "done" if done else "pending"}}
+
+
+def api_activity_markdown(*, base_url: str | None, hits: list[str] | None = None,
+                          connected: bool | None = None) -> str:
+    """Live strip under the env/Connect controls: current API base + recent URL hits."""
+    status = ""
+    if connected is True:
+        status = " · **connected**"
+    elif connected is False:
+        status = " · **not connected**"
+    lines = [f"**API:** `{base_url or '—'}`{status}"]
+    if hits:
+        lines.append("**Recent hits**")
+        lines.extend(f"- `{h}`" for h in hits[-8:])
+    else:
+        lines.append("_No API hit yet — click **Connect** or **Send**._")
+    return "\n".join(lines)
+
+
+def format_url_hits(hits: list[dict[str, Any]] | None, *, inflight: str | None = None) -> list[str]:
+    """Human-readable endpoint lines for the Working… bubble and the activity strip."""
+    out: list[str] = []
+    if inflight:
+        out.append(f"{inflight}  (in flight…)")
+    for h in hits or []:
+        if not isinstance(h, dict):
+            continue
+        endpoint = str(h.get("endpoint") or "")
+        logs = h.get("logs") or {}
+        status = logs.get("status")
+        ms = logs.get("duration_ms")
+        extra = []
+        if status is not None:
+            extra.append(str(status))
+        if ms is not None:
+            extra.append(f"{ms} ms")
+        out.append(f"{endpoint}" + (f"  → {' · '.join(extra)}" if extra else ""))
+    return out
 
 
 def terminal_message(event: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -138,6 +202,52 @@ def calls_markdown(calls: list[dict[str, Any]] | None, *, latency_ms: int | None
             status = f"{status} ({c['error']})"
         lines.append(f"| {c.get('seq', '')} | {kind} | `{name}` | {ms if ms is not None else '—'} | {status} |")
     return "\n".join(lines)
+
+
+def request_log_json(doc: dict[str, Any] | None) -> str:
+    """Pretty JSON for the Request logs tab: ``{request_id, api:[{endpoint, logs}]}``."""
+    if not doc:
+        return "{\n  \"request_id\": null,\n  \"api\": []\n}"
+    return json.dumps(doc, indent=2, ensure_ascii=False, default=str)
+
+
+def merge_request_log(
+    *,
+    request_id: str | None,
+    server_log: dict[str, Any] | None = None,
+    url_hits: list[dict[str, Any]] | None = None,
+    ui_respond: dict[str, Any] | None = None,
+    env: str | None = None,
+) -> dict[str, Any]:
+    """Compose the Request logs document: URL hits (Send) + server LLM/MCP + UI respond."""
+    api: list[dict[str, Any]] = []
+    for hit in url_hits or []:
+        if isinstance(hit, dict) and hit.get("endpoint"):
+            api.append({"endpoint": str(hit["endpoint"]), "logs": dict(hit.get("logs") or {})})
+    for entry in (server_log or {}).get("api") or []:
+        if isinstance(entry, dict) and entry.get("endpoint"):
+            api.append({"endpoint": str(entry["endpoint"]), "logs": dict(entry.get("logs") or {})})
+    if ui_respond:
+        api.append({"endpoint": "ui/respond", "logs": {"kind": "ui_respond", **ui_respond}})
+    doc: dict[str, Any] = {"request_id": request_id, "api": api}
+    if env:
+        doc["env"] = env
+    if server_log:
+        for key in ("question", "answer", "status", "intent", "latency_ms"):
+            if server_log.get(key) is not None and key not in doc:
+                doc[key] = server_log[key]
+    return doc
+
+
+def request_choices(turns: dict[str, str] | None) -> list[tuple[str, str]]:
+    """Dropdown labels for request ids seen in this chat (newest last → reverse for UI)."""
+    ids: list[str] = []
+    seen: set[str] = set()
+    for rid in (turns or {}).values():
+        if rid and rid not in seen:
+            seen.add(rid)
+            ids.append(rid)
+    return [(f"req {rid[:8]}… ({rid})", rid) for rid in reversed(ids)]
 
 
 def results_note(result: dict[str, Any]) -> str:

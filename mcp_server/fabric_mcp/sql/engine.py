@@ -67,12 +67,40 @@ def _token_struct(token: str) -> bytes:
 
 
 def _fabric_credential(settings: Settings):
-    from azure.identity import ClientSecretCredential, InteractiveBrowserCredential
+    """Token source for Fabric SQL (same scope as Azure SQL: database.windows.net).
 
-    if settings.FABRIC_AUTH == "service_principal":
+    Modes (``FABRIC_AUTH``), aligned with Fabric-Flow-Platform:
+    - ``cli`` — ``az login`` via AzureCliCredential
+    - ``managed_identity`` — system or user-assigned MI (``AZURE_CLIENT_ID`` for UAMI)
+    - ``default`` — DefaultAzureCredential; when ``FABRIC_PREFER_CLI_CREDENTIAL`` try CLI first
+    - ``service_principal`` — app registration secret
+    - ``interactive`` — browser login (dev fallback)
+    """
+    from azure.identity import (
+        AzureCliCredential,
+        ChainedTokenCredential,
+        ClientSecretCredential,
+        DefaultAzureCredential,
+        InteractiveBrowserCredential,
+        ManagedIdentityCredential,
+    )
+
+    auth = settings.FABRIC_AUTH
+    tenant = settings.AZURE_TENANT_ID or getattr(settings, "ENTRA_TENANT_ID", None)
+    if auth == "service_principal":
         return ClientSecretCredential(settings.AZURE_TENANT_ID, settings.AZURE_CLIENT_ID,
                                       settings.AZURE_CLIENT_SECRET.get_secret_value())
-    return InteractiveBrowserCredential(tenant_id=settings.AZURE_TENANT_ID or settings.ENTRA_TENANT_ID)
+    if auth == "managed_identity":
+        return (ManagedIdentityCredential(client_id=settings.AZURE_CLIENT_ID)
+                if settings.AZURE_CLIENT_ID else ManagedIdentityCredential())
+    if auth == "cli":
+        return AzureCliCredential()
+    if auth == "default":
+        default = DefaultAzureCredential(exclude_interactive_browser_credential=False)
+        if settings.FABRIC_PREFER_CLI_CREDENTIAL:
+            return ChainedTokenCredential(AzureCliCredential(), default)
+        return default
+    return InteractiveBrowserCredential(tenant_id=tenant)
 
 
 def fabric_odbc_string(settings: Settings) -> str:

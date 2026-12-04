@@ -1,5 +1,5 @@
 """The Gradio app (plan_ui.md §4 – §6): history sidebar, chat with progress steps and clarification buttons,
-details tabs (Results / SQL / Grounding trace / API calls / Downloads), exports, feedback, End session, New chat and the
+details tabs (Results / SQL / Grounding trace / API calls / Request logs / Downloads), exports, feedback, End session, New chat and the
 context meter. It talks only to the REST API (``api_client``); downloads come through the API's owner-checked
 ``/v1/exports/{file_id}`` route into a private temp folder, never through ``allowed_paths``.
 
@@ -11,6 +11,7 @@ the handlers are plain Python and are tested without a browser.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import re
 import tempfile
@@ -47,13 +48,16 @@ def new_state() -> dict[str, Any]:
     return {"session_id": None, "pending": None, "chat": [], "turns": {}, "environment": None, "user": None,
             "compactions": 0, "context": None, "details": empty_details(), "downloads": [], "history": [],
             "query": "", "selected": None, "card": "_Select a session to see its summary._", "as_of": None,
-            "api_ok": None, "mcp_ok": None}
+            "api_ok": None, "mcp_ok": None, "selected_request_id": None, "request_choices": [],
+            "ui_env": "Local", "api_base_url": None, "request_url_hits": {}, "live_api_hits": [],
+            "request_log_cache": {}, "connected": None}
 
 
 def empty_details() -> dict[str, Any]:
     return {"headers": [], "rows": [], "note": "", "sql": "", "trace": "_Ask a question to see what the answer is "
                                                                         "based on._",
-            "calls": "_Ask a question to see the underlying API calls._"}
+            "calls": "_Ask a question to see the underlying API calls._",
+            "request_log": fmt.request_log_json(None)}
 
 
 class UiProblem(Exception):
@@ -70,13 +74,18 @@ class UiController:
         self.download_root = download_root or Path(tempfile.mkdtemp(prefix="nl2sql_ui_"))
 
     # ------------------------------------------------------------------ plumbing
-    def client(self, request: Any) -> ApiClient:
+    def _base_url(self, state: dict[str, Any] | None = None) -> str:
+        if state and state.get("api_base_url"):
+            return str(state["api_base_url"]).rstrip("/")
+        return self.s.API_BASE_URL.rstrip("/")
+
+    def client(self, request: Any, state: dict[str, Any] | None = None) -> ApiClient:
         try:
             ident = resolve(self.s, request, self.dev_tokens)
         except NotSignedIn as exc:
             raise UiProblem(self._sign_in()) from exc
-        return ApiClient(self.s.API_BASE_URL, ident.token, timeout_s=self.s.API_TIMEOUT_S, transport=self.transport,
-                         on_auth_failure=ident.renew)
+        return ApiClient(self._base_url(state), ident.token, timeout_s=self.s.API_TIMEOUT_S,
+                         transport=self.transport, on_auth_failure=ident.renew)
 
     def _sign_in(self) -> str:
         return fmt.SIGN_IN_AGAIN + ("" if self.s.dev_login else f" [Sign in]({SIGN_IN_PATH})")
@@ -100,7 +109,8 @@ class UiController:
         options = [str(o) for o in (pending.get("options") or [])][:MAX_OPTIONS]
         buttons = [gr.update(value=options[i], visible=True) if i < len(options) else gr.update(visible=False)
                    for i in range(MAX_OPTIONS)]
-        env = (state.get("environment") or ("local" if self.s.is_local else "azure")).upper()
+        api_env = (state.get("environment") or ("local" if self.s.is_local else "azure")).upper()
+        ui_env = state.get("ui_env") or "Local"
         sub = []
         if state.get("user"):
             sub.append(f"signed in as {state['user']}")
@@ -109,15 +119,25 @@ class UiController:
         if state.get("as_of"):
             sub.append(f"as of {state['as_of']}")
         status = fmt.status_pills(api_ok=state.get("api_ok"), mcp_ok=state.get("mcp_ok"))
-        header = (f"## {self.s.UI_TITLE} <span class='env-badge'>{env}</span>\n"
+        header = (f"## {self.s.UI_TITLE} <span class='env-badge'>{ui_env}</span> "
+                  f"<span class='env-badge env-api'>API {api_env}</span>\n"
                   f"{' · '.join(sub) if sub else 'Ask a question about the Gold layer.'}\n"
                   f"{status}")
+        env_choices = list(self.s.env_urls())
+        activity = fmt.api_activity_markdown(
+            base_url=self._base_url(state), hits=state.get("live_api_hits") or [],
+            connected=state.get("connected") if state.get("connected") is not None else state.get("api_ok"))
         return (
             copy.deepcopy(state["chat"]), state, gr.update(value="") if clear_input else gr.update(), *buttons,
             gr.update(value={"headers": d["headers"], "data": d["rows"]} if d["headers"] else None),
-            d["note"], d["sql"], d["trace"], d.get("calls") or "", list(state["downloads"]) or None,
+            d["note"], d["sql"], d["trace"], d.get("calls") or "",
+            gr.update(choices=state.get("request_choices") or [], value=state.get("selected_request_id")),
+            d.get("request_log") or fmt.request_log_json(None),
+            list(state["downloads"]) or None,
             fmt.context_meter(state.get("context")),
             gr.update(choices=state["history"], value=state.get("selected")), state["card"], header,
+            gr.update(choices=env_choices, value=ui_env if ui_env in env_choices else env_choices[0]),
+            activity,
         )
 
     def _refresh_history(self, client: ApiClient, state: dict[str, Any]) -> None:
@@ -153,19 +173,95 @@ class UiController:
             path.write_bytes(got.content)
             state["downloads"].append(str(path))
 
-    def _apply_calls(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any]) -> None:
-        """Fill the API calls tab from the SSE event, falling back to the persisted turn log."""
+    def _apply_calls(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any],
+                     *, ui_respond: dict[str, Any] | None = None) -> None:
+        """Fill the API calls + Request logs tabs (URL hits + server LLM/MCP + UI respond)."""
         calls = list(data.get("calls") or [])
+        log_doc = data.get("log") if isinstance(data.get("log"), dict) else None
         latency_ms = None
-        if data.get("request_id") and state.get("session_id"):
+        rid = data.get("request_id")
+        if rid and state.get("session_id"):
             try:
-                turn = client.turn(state["session_id"], data["request_id"])
+                turn = client.turn(state["session_id"], rid)
                 if not calls:
                     calls = list(turn.get("calls") or [])
+                if not log_doc or not (log_doc.get("api") or []):
+                    # Prefer the richer GET turn document (includes outcome message on failures).
+                    turn_log = turn.get("log") if isinstance(turn.get("log"), dict) else None
+                    if turn_log:
+                        log_doc = turn_log
                 latency_ms = turn.get("latency_ms")
+                if turn.get("answer") and isinstance(log_doc, dict) and "answer" not in log_doc:
+                    log_doc = {**log_doc, "answer": turn.get("answer"),
+                               "status": turn.get("status") or log_doc.get("status"),
+                               "question": turn.get("question") or log_doc.get("question")}
             except ApiError:
                 pass
-        state.setdefault("details", empty_details())["calls"] = fmt.calls_markdown(calls, latency_ms=latency_ms)
+        d = state.setdefault("details", empty_details())
+        d["calls"] = fmt.calls_markdown(calls, latency_ms=latency_ms)
+        if not log_doc:
+            log_doc = {"request_id": rid, "api": [
+                {"endpoint": f"{c.get('kind')}/{c.get('name')}",
+                 "logs": {k: v for k, v in c.items() if k not in ("kind", "name")}} for c in calls]}
+            if latency_ms is not None:
+                log_doc["latency_ms"] = latency_ms
+        # Terminal SSE error frames carry the failure text even when call_log is empty.
+        if ui_respond and ui_respond.get("message") and isinstance(log_doc, dict):
+            log_doc = {
+                **log_doc,
+                "answer": log_doc.get("answer") or ui_respond.get("message"),
+                "status": log_doc.get("status") or ui_respond.get("status") or "failed",
+            }
+            api = list(log_doc.get("api") or [])
+            if not any(isinstance(e, dict) and e.get("endpoint") == "turn/outcome" for e in api):
+                api = api + [{"endpoint": "turn/outcome",
+                              "logs": {"kind": "outcome",
+                                       "status": log_doc.get("status") or "failed",
+                                       "message": ui_respond.get("message")}}]
+                log_doc = {**log_doc, "api": api}
+        url_hits = list((state.get("request_url_hits") or {}).get(rid) or client.url_hits or [])
+        if rid and client.url_hits:
+            state.setdefault("request_url_hits", {})[rid] = list(client.url_hits)
+            url_hits = list(client.url_hits)
+        merged = fmt.merge_request_log(
+            request_id=rid, server_log=log_doc, url_hits=url_hits, ui_respond=ui_respond,
+            env=state.get("ui_env") or "Local")
+        d["request_log"] = fmt.request_log_json(merged)
+        if rid:
+            state.setdefault("request_log_cache", {})[rid] = merged
+            state["selected_request_id"] = rid
+            state["request_choices"] = fmt.request_choices(state.get("turns"))
+
+    def select_request(self, request_id: str | None, state: dict[str, Any], request: Any = None) -> tuple:
+        """Load Request logs JSON for a request id picked from the chat turns."""
+        state = state or new_state()
+        rid = (request_id or "").strip() or None
+        state["selected_request_id"] = rid
+        if not rid or not state.get("session_id"):
+            state.setdefault("details", empty_details())["request_log"] = fmt.request_log_json(None)
+            return self.render(state)
+        cached = (state.get("request_log_cache") or {}).get(rid)
+        try:
+            client = self.client(request, state)
+            turn = client.turn(state["session_id"], rid)
+            self._apply_calls(client, state, {"request_id": rid, "calls": turn.get("calls") or [],
+                                              "log": turn.get("log")})
+        except Exception as exc:  # noqa: BLE001
+            if cached:
+                state.setdefault("details", empty_details())["request_log"] = fmt.request_log_json(cached)
+            else:
+                url_hits = list((state.get("request_url_hits") or {}).get(rid) or [])
+                fallback = fmt.merge_request_log(
+                    request_id=rid,
+                    server_log={"request_id": rid, "api": [], "status": "failed",
+                                "answer": "Turn details were not available from the API."},
+                    url_hits=url_hits,
+                    ui_respond={"event": "select_request", "status": "error",
+                                "message": self.problem(exc)},
+                    env=state.get("ui_env") or "Local")
+                state.setdefault("details", empty_details())["request_log"] = fmt.request_log_json(fallback)
+                state.setdefault("request_log_cache", {})[rid] = fallback
+        return self.render(state)
 
     def _details(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any]) -> None:
         from nl2sql_ui.renderers import details_from_blocks, envelope_from_event
@@ -189,14 +285,20 @@ class UiController:
                 state["as_of"] = res.get("data_through") or res.get("as_of") or state.get("as_of")
         if payload.get("as_of"):
             state["as_of"] = payload["as_of"] or state.get("as_of")
+        # Preserve request_log / calls if already filled; send() refreshes them with URL hits.
+        prev = state.get("details") or {}
+        d["calls"] = prev.get("calls") or d.get("calls")
+        d["request_log"] = prev.get("request_log") or d.get("request_log")
         state["details"] = d
-        self._apply_calls(client, state, data)
 
     # ------------------------------------------------------------------ events
     def load(self, state: dict[str, Any] | None, request: Any = None) -> tuple:
         state = state or new_state()
         try:
-            client = self.client(request)
+            if not state.get("api_base_url"):
+                state["api_base_url"] = self.s.API_BASE_URL.rstrip("/")
+                state["ui_env"] = "Local"
+            client = self.client(request, state)
             self._refresh_status(client, state)
             me = client.me()
             state["environment"], state["user"] = me["environment"], me["user_id"]
@@ -207,6 +309,67 @@ class UiController:
             state["chat"].append(fmt.error_message(self.problem(exc)))
         return self.render(state)
 
+    def change_env(self, ui_env: str, state: dict[str, Any], request: Any = None) -> tuple:
+        """Dropdown Local / Dev / Prod — retargets API base URL; does not connect until Connect."""
+        state = state or new_state()
+        urls = self.s.env_urls()
+        choice = ui_env if ui_env in urls else next(iter(urls))
+        keep = {k: state.get(k) for k in ("user",)}
+        state = new_state()
+        state.update(keep)
+        state["ui_env"] = choice
+        state["api_base_url"] = urls[choice]
+        state["connected"] = None
+        state["live_api_hits"] = []
+        if self.dev_tokens is not None:
+            self.dev_tokens.base_url = state["api_base_url"]  # type: ignore[attr-defined]
+        state["chat"].append({
+            "role": "assistant",
+            "content": (f"Environment set to **{choice}** (`{state['api_base_url']}`).\n\n"
+                        "Click **Connect** to establish the API connection."),
+            "metadata": {"title": "Environment"},
+        })
+        return self.render(state)
+
+    def connect(self, ui_env: str | None, state: dict[str, Any], request: Any = None) -> tuple:
+        """Establish connection to the selected env's API (``/health`` + ``/ready`` + ``/v1/me``)."""
+        state = state or new_state()
+        urls = self.s.env_urls()
+        choice = (ui_env if ui_env in urls else None) or state.get("ui_env") or "Local"
+        if choice not in urls:
+            choice = next(iter(urls))
+        state["ui_env"] = choice
+        state["api_base_url"] = urls[choice]
+        if self.dev_tokens is not None:
+            self.dev_tokens.base_url = state["api_base_url"]  # type: ignore[attr-defined]
+        hits = [f"GET /health", f"GET /ready", f"GET /v1/me"]
+        state["live_api_hits"] = list(hits)
+        try:
+            client = self.client(request, state)
+            client.clear_url_hits()
+            self._refresh_status(client, state)
+            me = client.me()
+            state["environment"], state["user"] = me["environment"], me["user_id"]
+            state["connected"] = bool(state.get("api_ok"))
+            state["live_api_hits"] = fmt.format_url_hits(client.url_hits) or hits
+            self._refresh_history(client, state)
+            state["chat"].append({
+                "role": "assistant",
+                "content": (
+                    f"**Connected** to **{choice}** (`{state['api_base_url']}`).\n\n"
+                    f"- API: {'up' if state.get('api_ok') else 'down'}\n"
+                    f"- MCP: {'up' if state.get('mcp_ok') else 'down'}\n"
+                    f"- User: `{state.get('user')}`\n\n"
+                    "**API hits**\n" + "\n".join(f"- `{h}`" for h in state["live_api_hits"])
+                ),
+                "metadata": {"title": "Connect"},
+            })
+        except Exception as exc:  # noqa: BLE001
+            state["api_ok"], state["mcp_ok"], state["connected"] = False, False, False
+            state["chat"].append(fmt.error_message(
+                f"Could not connect to `{state['api_base_url']}`: {self.problem(exc)}"))
+        return self.render(state)
+
     def send(self, text: str, state: dict[str, Any], request: Any = None) -> Iterator[tuple]:
         text = (text or "").strip()
         if not text:
@@ -214,33 +377,69 @@ class UiController:
             return
         state["chat"].append(fmt.user_message(text))
         progress_at = len(state["chat"])
-        state["chat"].append(fmt.progress_message([], done=False))
+        state["chat"].append(fmt.progress_message([], done=False, api_hits=["(starting…)"]))
         labels: list[str] = []
         resuming = state.get("pending") is not None
         state["pending"] = None
         yield self.render(state, clear_input=True)
         try:
-            client = self.client(request)
+            client = self.client(request, state)
+            client.clear_url_hits()
             if not state.get("session_id"):
+                state["live_api_hits"] = ["POST /v1/sessions  (in flight…)"]
+                state["chat"][progress_at] = fmt.progress_message(
+                    labels, done=False, api_hits=state["live_api_hits"])
+                yield self.render(state)
                 state["session_id"] = client.create_session(title=text[:200])["session_id"]
+                state["live_api_hits"] = fmt.format_url_hits(client.url_hits)
+
+            path = (f"/v1/sessions/{state['session_id']}/resume" if resuming
+                    else f"/v1/sessions/{state['session_id']}/messages")
+            inflight = f"POST {path}"
+            state["live_api_hits"] = fmt.format_url_hits(client.url_hits, inflight=inflight)
+            state["chat"][progress_at] = fmt.progress_message(
+                labels, done=False, api_hits=state["live_api_hits"])
+            yield self.render(state)
+
             stream = client.resume(state["session_id"], text) if resuming else client.send(state["session_id"], text)
             for event, data in stream:
                 if event == "progress":
                     labels.append(data["label"])
-                    state["chat"][progress_at] = fmt.progress_message(labels, done=False)
+                    state["live_api_hits"] = fmt.format_url_hits(client.url_hits, inflight=inflight)
+                    state["chat"][progress_at] = fmt.progress_message(
+                        labels, done=False, api_hits=state["live_api_hits"])
                     yield self.render(state)
                 elif event in TERMINAL:
-                    state["chat"][progress_at] = fmt.progress_message(labels, done=True)
-                    state["chat"].append(fmt.terminal_message(event, data))
-                    if data.get("request_id"):
-                        state["turns"][str(len(state["chat"]) - 1)] = data["request_id"]
+                    state["live_api_hits"] = fmt.format_url_hits(client.url_hits)
+                    state["chat"][progress_at] = fmt.progress_message(
+                        labels, done=True, api_hits=state["live_api_hits"])
+                    reply = fmt.terminal_message(event, data)
+                    rid = data.get("request_id")
+                    if rid:
+                        user_idx = progress_at - 1
+                        if 0 <= user_idx < len(state["chat"]) and state["chat"][user_idx].get("role") == "user":
+                            state["chat"][user_idx] = fmt.with_request_id(state["chat"][user_idx], rid)
+                        reply = fmt.with_request_id(reply, rid)
+                    state["chat"].append(reply)
+                    ui_respond = {"event": event, "status": data.get("status") or event,
+                                  "chars": len(str(reply.get("content") or ""))}
+                    if event in ("error", "not_documented"):
+                        ui_respond["message"] = (data.get("message") or data.get("answer") or "")[:2000]
+                        ui_respond["status"] = data.get("code") or data.get("status") or event
+                    if rid:
+                        state["turns"][str(len(state["chat"]) - 1)] = rid
+                        state["request_choices"] = fmt.request_choices(state.get("turns"))
+                        state["selected_request_id"] = rid
+                        state.setdefault("request_url_hits", {})[rid] = list(client.url_hits)
                     if event == "clarification":
                         state["pending"] = data.get("question") or {}
                     if event == "answer":
                         self._details(client, state, data)
                         self._download(client, data.get("files") or [], state)
+                        state["live_api_hits"] = fmt.format_url_hits(client.url_hits)
+                        self._apply_calls(client, state, data, ui_respond=ui_respond)
                     else:
-                        self._apply_calls(client, state, data)
+                        self._apply_calls(client, state, data, ui_respond=ui_respond)
                     yield self.render(state)
             self._refresh_context(client, state)
             self._refresh_history(client, state)
@@ -265,7 +464,7 @@ class UiController:
                                           "api_ok", "mcp_ok")}
         state = {**new_state(), **keep}
         try:
-            client = self.client(request)
+            client = self.client(request, state)
             # creating the session also queues summaries of the user's earlier sessions (plan_ui.md §5.5)
             state["session_id"] = client.create_session()["session_id"]
             self._refresh_context(client, state)
@@ -280,7 +479,7 @@ class UiController:
             state["chat"].append(fmt.error_message("There is no open session to end."))
             return self.render(state)
         try:
-            client = self.client(request)
+            client = self.client(request, state)
             summary = client.end(state["session_id"])
             if summary["status"] == "done":
                 text = f"**Session summary**\n\n{summary.get('summary_text') or ''}"
@@ -303,7 +502,7 @@ class UiController:
             state["chat"].append(fmt.error_message("Ask a question first; there is nothing to export yet."))
             return self.render(state)
         try:
-            client = self.client(request)
+            client = self.client(request, state)
             out = client.export(state["session_id"], file_format)
             self._download(client, out["files"], state)
             state["chat"].append({"role": "assistant", "content": (out.get("message") or "Your report is ready.")
@@ -316,7 +515,7 @@ class UiController:
     def search(self, query: str, state: dict[str, Any], request: Any = None) -> tuple:
         state["query"] = (query or "").strip()
         try:
-            self._refresh_history(self.client(request), state)
+            self._refresh_history(self.client(request, state), state)
         except Exception as exc:  # noqa: BLE001
             state["card"] = f"⚠️ {self.problem(exc)}"
         return self.render(state)
@@ -325,7 +524,7 @@ class UiController:
         state["selected"] = session_id
         if session_id:
             try:
-                state["card"] = fmt.session_card(self.client(request).get_session(session_id))
+                state["card"] = fmt.session_card(self.client(request, state).get_session(session_id))
             except Exception as exc:  # noqa: BLE001
                 state["card"] = f"⚠️ {self.problem(exc)}"
         return self.render(state)
@@ -336,7 +535,7 @@ class UiController:
             state["card"] = "_Select a session first._"
             return self.render(state)
         try:
-            client = self.client(request)
+            client = self.client(request, state)
             body = client.messages(sid)
             keep = {k: state.get(k) for k in ("environment", "user", "query", "history", "selected", "card")}
             state.clear()
@@ -362,7 +561,7 @@ class UiController:
         if not rid or not state.get("session_id"):
             return
         try:
-            self.client(request).feedback(state["session_id"], rid, 1 if liked is True else -1)
+            self.client(request, state).feedback(state["session_id"], rid, 1 if liked is True else -1)
         except Exception as exc:  # noqa: BLE001
             log.info("feedback not stored: %s", type(exc).__name__)
 
@@ -381,6 +580,12 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
             resume_btn = gr.Button("Resume this session")
             meter = gr.Markdown(elem_classes=["context-meter"])
         header = gr.Markdown(elem_classes=["app-header"])
+        with gr.Row(elem_classes=["env-picker"]):
+            env_picker = gr.Dropdown(choices=list(ui.s.env_urls()), value="Local", label="Environment",
+                                     info="Local / Dev / Prod", scale=3)
+            connect_btn = gr.Button("Connect", variant="secondary", scale=1)
+        api_activity = gr.Markdown("_Select an environment and click **Connect**._",
+                                   elem_classes=["api-activity"])
         chatbot = gr.Chatbot(label="Chat", height=520, layout="bubble", buttons=["copy", "copy_all"],
                              placeholder="Ask about prices, revenue, margins or contracts on the Gold layer.")
         with gr.Row():
@@ -403,17 +608,28 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
                 trace = gr.Markdown()
             with gr.Tab("API calls"):
                 calls = gr.Markdown()
+            with gr.Tab("Request logs"):
+                request_picker = gr.Dropdown(label="Request in this chat", choices=[], interactive=True,
+                                             info="Each ask gets a UUID (req …). Pick one to inspect its JSON log.")
+                request_log = gr.Code(language="json", interactive=False, label="Application log JSON")
             with gr.Tab("Downloads"):
                 downloads = gr.File(file_count="multiple", interactive=False, label="Exported files")
 
-        outputs = [chatbot, state, msg, *option_buttons, results, results_note, sql, trace, calls, downloads, meter,
-                   history, card, header]
+        outputs = [chatbot, state, msg, *option_buttons, results, results_note, sql, trace, calls,
+                   request_picker, request_log, downloads, meter, history, card, header, env_picker,
+                   api_activity]
 
         def load(st, request: gr.Request):
             return ui.load(st, request)
 
         def send(text, st, request: gr.Request):
             yield from ui.send(text, st, request)
+
+        def change_env(env, st, request: gr.Request):
+            return ui.change_env(env, st, request)
+
+        def connect(env, st, request: gr.Request):
+            return ui.connect(env, st, request)
 
         def clarify_handler(i: int):
             def handler(st, request: gr.Request):
@@ -440,6 +656,9 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
         def resume(st, request: gr.Request):
             return ui.resume_selected(st, request)
 
+        def pick_request(rid, st, request: gr.Request):
+            return ui.select_request(rid, st, request)
+
         def like(st, data: gr.LikeData, request: gr.Request):
             ui.like(st, data.index, data.liked, request)
 
@@ -456,6 +675,9 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
         query.submit(search, [query, state], outputs, api_name="search")
         history.input(select, [history, state], outputs, api_name="select_session")
         resume_btn.click(resume, [state], outputs, api_name="resume_session")
+        request_picker.input(pick_request, [request_picker, state], outputs, api_name="select_request")
+        env_picker.change(change_env, [env_picker, state], outputs, api_name="change_env")
+        connect_btn.click(connect, [env_picker, state], outputs, api_name="connect")
         chatbot.like(like, [state], None, api_name="like")
     demo.queue(default_concurrency_limit=8)
     return demo

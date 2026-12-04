@@ -240,6 +240,13 @@ class CallLogEntry(_Out):
     error: str | None = None
 
 
+class RequestApiLogEntry(_Out):
+    """One endpoint under a turn's application log JSON (``api[]``)."""
+
+    endpoint: str
+    logs: dict[str, Any] = Field(default_factory=dict)
+
+
 class TurnOut(_Out):
     """One logged turn with its underlying call inventory (GET /turns/{request_id})."""
 
@@ -250,6 +257,9 @@ class TurnOut(_Out):
     status: str | None = None
     latency_ms: int | None = None
     calls: list[CallLogEntry] = Field(default_factory=list)
+    # Preferred JSON shape for the UI "Request logs" tab: {request_id, api:[{endpoint, logs}]}
+    api: list[RequestApiLogEntry] = Field(default_factory=list)
+    log: dict[str, Any] = Field(default_factory=dict)
 
 
 # ------------------------------------------------------------------------------------ SSE events
@@ -263,6 +273,8 @@ class ClarificationEvent(_Out):
     question: PendingQuestion
     payload: AnswerPayload | None = None
     calls: list[CallLogEntry] = Field(default_factory=list)
+    api: list[RequestApiLogEntry] = Field(default_factory=list)
+    log: dict[str, Any] | None = None
 
 
 class AnswerEvent(_Out):
@@ -277,6 +289,8 @@ class AnswerEvent(_Out):
     trace: dict[str, Any] | None = None
     files: list[FileOut] = Field(default_factory=list)
     calls: list[CallLogEntry] = Field(default_factory=list)
+    api: list[RequestApiLogEntry] = Field(default_factory=list)
+    log: dict[str, Any] | None = None
 
 
 class NotDocumentedEvent(_Out):
@@ -284,6 +298,8 @@ class NotDocumentedEvent(_Out):
     message: str | None
     payload: AnswerPayload | None = None
     calls: list[CallLogEntry] = Field(default_factory=list)
+    api: list[RequestApiLogEntry] = Field(default_factory=list)
+    log: dict[str, Any] | None = None
 
 
 class ErrorEvent(_Out):
@@ -292,6 +308,8 @@ class ErrorEvent(_Out):
     request_id: str | None
     payload: AnswerPayload | None = None
     calls: list[CallLogEntry] = Field(default_factory=list)
+    api: list[RequestApiLogEntry] = Field(default_factory=list)
+    log: dict[str, Any] | None = None
 
 
 class DoneEvent(_Out):

@@ -40,7 +40,7 @@ Copy from each project's `.env.example`. In azure:
 | `MCP_SERVER_URL` | `https://<mcp-internal>/mcp` (HTTPS required when `APP_ENV=azure`) |
 | `MCP_AUTH_*` / `MCP_ALLOWED_CLIENT_IDS` | API's identity must be an allowed MCP client |
 | `CONTEXT_SQL_*` | Azure SQL; `CONTEXT_SQL_AUTH=managed_identity` |
-| `FABRIC_*` | MCP only; read-only principal |
+| `FABRIC_*` | MCP only; read-only. Prefer `FABRIC_AUTH=managed_identity` (or `default` with `FABRIC_PREFER_CLI_CREDENTIAL=false`). Local laptop: `FABRIC_AUTH=cli` after `az login`. |
 | `ADMIN_API_KEY_HASHES` | Required in azure (hashed keys only) |
 | `CORS_ALLOWED_ORIGINS` | Exact UI origin(s); never `*` |
 | `JWT_DEV_SECRET` | Must be unset in azure |

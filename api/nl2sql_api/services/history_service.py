@@ -140,20 +140,33 @@ class HistoryService:
 
     def turn(self, user_id: str, session_id: str, request_id: str) -> dict[str, Any]:
         """One turn's audit fields + underlying call log (``GET /turns/{request_id}``)."""
+        from nl2sql_api.graph.request_log import request_log_document
+
         with self.sessions() as db:
             self.owned(db, user_id, session_id)
             row = db.scalars(select(ChatSessionLog).where(ChatSessionLog.session_id == session_id,
                                                           ChatSessionLog.request_id == request_id)).first()
             if row is None:
                 raise SessionNotFound(request_id)
+            calls = list(row.call_log or [])
+            status = row.grounding_status
+            # Failure turns store the user-visible reason in answer_text; surface it in the JSON log.
+            if not status and row.answer_text and row.answer_text.startswith(
+                    ("The language model", "I could not", "chart ", "The query", "There are no")):
+                status = "failed"
+            log_doc = request_log_document(
+                row.request_id, calls, latency_ms=row.latency_ms,
+                question=row.user_prompt, answer=row.answer_text, status=status, intent=row.intent)
             return {
                 "request_id": row.request_id,
                 "question": row.user_prompt,
                 "answer": row.answer_text,
                 "intent": row.intent,
-                "status": row.grounding_status,
+                "status": status,
                 "latency_ms": row.latency_ms,
-                "calls": list(row.call_log or []),
+                "calls": calls,
+                "api": log_doc.get("api") or [],
+                "log": log_doc,
             }
 
     def detail(self, user_id: str, session_id: str) -> dict[str, Any]:

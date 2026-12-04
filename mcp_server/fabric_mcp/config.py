@@ -21,7 +21,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 AppEnv = Literal["local", "azure"]
 _PROVIDER_ID = r"^[a-z][a-z0-9_]*$"  # LangChain provider id, e.g. openai, azure_openai
-FabricAuth = Literal["interactive", "service_principal"]
+# cli = az login (AzureCliCredential); managed_identity = MI on Azure hosts;
+# default = DefaultAzureCredential (+ optional CLI-first chain via FABRIC_PREFER_CLI_CREDENTIAL).
+FabricAuth = Literal["interactive", "service_principal", "managed_identity", "cli", "default"]
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 # Names of every setting whose value must never be shown (API-08, KEY-09).
@@ -63,7 +65,9 @@ class Settings(BaseSettings):
     FABRIC_SQL_ENDPOINT: str | None = None
     FABRIC_DATABASE: str | None = None
     FABRIC_AUTH: FabricAuth | None = None
-    AZURE_CLIENT_ID: str | None = None
+    # When FABRIC_AUTH=default: try Azure CLI (az login) before MI/SPN/env — local-friendly, like Fabric-Flow.
+    FABRIC_PREFER_CLI_CREDENTIAL: bool = True
+    AZURE_CLIENT_ID: str | None = None  # also user-assigned MI client id when FABRIC_AUTH=managed_identity
     AZURE_TENANT_ID: str | None = None
     AZURE_CLIENT_SECRET: SecretStr | None = None
 
@@ -118,6 +122,7 @@ class Settings(BaseSettings):
                 for name in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET"):
                     if not getattr(self, name):
                         problems.append(f"{name} is required when FABRIC_AUTH=service_principal")
+            # managed_identity / cli / default / interactive: no client secret required
         if self.EMBED_PROVIDER == "azure_openai":
             for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_VERSION"):
                 if not getattr(self, name):

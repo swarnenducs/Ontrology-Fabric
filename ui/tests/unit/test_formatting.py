@@ -22,8 +22,12 @@ def test_progress_message_is_collapsible_and_marks_steps() -> None:
     running = fmt.progress_message(["Reading", "Grounding"], done=False)
     assert running["metadata"] == {"title": "Working…", "status": "pending"}
     assert running["content"] == "✓ Reading\n… Grounding"
-    done = fmt.progress_message(["Reading", "Grounding"], done=True)
-    assert done["metadata"]["status"] == "done" and done["content"] == "✓ Reading\n✓ Grounding"
+    done = fmt.progress_message(["Reading", "Grounding"], done=True,
+                                api_hits=["POST /v1/sessions/x/messages  → 200 · 12 ms"])
+    assert done["metadata"]["status"] == "done"
+    assert "**API hits**" in done["content"] and "POST /v1/sessions/x/messages" in done["content"]
+    assert fmt.api_activity_markdown(base_url="http://127.0.0.1:8000", hits=["GET /health → 200"],
+                                     connected=True).startswith("**API:**")
 
 
 @pytest.mark.parametrize("event, data, expected", [
@@ -64,6 +68,51 @@ def test_calls_markdown() -> None:
     assert "`INTENT_ROUTER_PROMPT`" in md and "LLM" in md and "MCP" in md
     assert "error (McpError)" in md
     assert fmt.calls_markdown(None).startswith("_No underlying API calls")
+
+
+def test_request_log_json_and_with_request_id() -> None:
+    doc = {"request_id": "abcd1234deadbeef", "api": [
+        {"endpoint": "llm/INTENT_ROUTER_PROMPT", "logs": {"seq": 1, "duration_ms": 10, "status": "ok"}}]}
+    text = fmt.request_log_json(doc)
+    assert '"request_id": "abcd1234deadbeef"' in text and "llm/INTENT_ROUTER_PROMPT" in text
+    msg = fmt.with_request_id({"role": "user", "content": "Hello"}, "abcd1234deadbeef")
+    assert msg["metadata"]["title"].startswith("You · req abcd1234")
+    assert "`req abcd1234deadbeef`" in msg["content"]
+    assert fmt.request_choices({"1": "rid1", "2": "rid1", "3": "rid2"})[0][1] == "rid2"
+
+
+def test_merge_request_log_url_hit_and_ui_respond() -> None:
+    merged = fmt.merge_request_log(
+        request_id="r1",
+        server_log={"request_id": "r1", "api": [{"endpoint": "llm/X", "logs": {"seq": 1}}], "latency_ms": 9},
+        url_hits=[{"endpoint": "POST /v1/sessions/s/messages", "logs": {"kind": "url_hit", "status": 200}}],
+        ui_respond={"event": "answer", "status": "answered", "chars": 12},
+        env="Local",
+    )
+    assert merged["env"] == "Local" and merged["api"][0]["endpoint"].startswith("POST ")
+    assert merged["api"][1]["endpoint"] == "llm/X"
+    assert merged["api"][2]["endpoint"] == "ui/respond"
+    assert "ui_respond" in fmt.request_log_json(merged)
+
+
+def test_merge_request_log_keeps_failure_fields() -> None:
+    merged = fmt.merge_request_log(
+        request_id="eb0fae7d",
+        server_log={
+            "request_id": "eb0fae7d",
+            "status": "failed",
+            "answer": "chart 'Agreement Prices Chart': x column 'Product Number' is not in result",
+            "api": [{"endpoint": "turn/outcome", "logs": {"kind": "outcome", "status": "failed",
+                                                          "message": "chart …"}}],
+        },
+        url_hits=[],
+        ui_respond={"event": "error", "status": "failed", "message": "chart …", "chars": 40},
+        env="Local",
+    )
+    assert merged["status"] == "failed"
+    assert "Product Number" in merged["answer"]
+    assert any(e["endpoint"] == "turn/outcome" for e in merged["api"])
+    assert any(e["endpoint"] == "ui/respond" for e in merged["api"])
 
 
 def test_results_note() -> None:

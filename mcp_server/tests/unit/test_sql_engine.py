@@ -45,6 +45,37 @@ def test_fabric_engine_injects_token_on_connect(azure_settings: Settings) -> Non
     assert cparams["attrs_before"] == {eng.SQL_COPT_SS_ACCESS_TOKEN: eng._token_struct("fake-token")}
 
 
+@pytest.mark.parametrize("auth, cls", [
+    ("cli", "AzureCliCredential"),
+    ("managed_identity", "ManagedIdentityCredential"),
+    ("interactive", "InteractiveBrowserCredential"),
+    ("service_principal", "ClientSecretCredential"),
+])
+def test_fabric_credential_modes(azure_settings: Settings, auth: str, cls: str) -> None:
+    from pydantic import SecretStr
+
+    s = azure_settings.model_copy(update={
+        "FABRIC_AUTH": auth,
+        "AZURE_CLIENT_ID": "00000000-0000-0000-0000-000000000001",
+        "AZURE_TENANT_ID": azure_settings.AZURE_TENANT_ID,
+        "AZURE_CLIENT_SECRET": SecretStr("secret-value"),
+    })
+    cred = eng._fabric_credential(s)
+    assert type(cred).__name__ == cls
+
+
+def test_fabric_default_prefers_cli_chain(azure_settings: Settings) -> None:
+    s = azure_settings.model_copy(update={"FABRIC_AUTH": "default", "FABRIC_PREFER_CLI_CREDENTIAL": True})
+    cred = eng._fabric_credential(s)
+    assert type(cred).__name__ == "ChainedTokenCredential"
+
+
+def test_fabric_default_without_cli_prefer(azure_settings: Settings) -> None:
+    s = azure_settings.model_copy(update={"FABRIC_AUTH": "default", "FABRIC_PREFER_CLI_CREDENTIAL": False})
+    cred = eng._fabric_credential(s)
+    assert type(cred).__name__ == "DefaultAzureCredential"
+
+
 def test_gold_engine_is_cached_per_source(azure_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[Settings] = []
     monkeypatch.setattr(eng, "_engines", {})
