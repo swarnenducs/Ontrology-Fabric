@@ -264,8 +264,13 @@ class SummaryService:
                 try:
                     values = self._summarise_once(sources)
                 except Exception as exc:  # LLM failure or a rejected summary
+                    name = type(exc).__name__
                     log.warning("summary of session %s, attempt %d failed: %s", session_id, attempt,
-                                exc if isinstance(exc, SummaryRejected) else type(exc).__name__)
+                                exc if isinstance(exc, SummaryRejected) else name)
+                    # Do not burn provider quota: stop immediately on rate limits (chat needs the budget).
+                    if "ratelimit" in name.lower() or "429" in f"{name}: {exc}".lower():
+                        self._update(session_id, token, status="failed", trigger=trigger)
+                        break
                     if attempt < self.s.SUMMARY_MAX_ATTEMPTS:
                         self.sleep(self.s.SUMMARY_RETRY_BASE_S * 2 ** (attempt - 1))
                     continue
@@ -309,7 +314,7 @@ class SummaryService:
                 "clarifications": [c.model_dump() for c in out.clarifications], "files_generated": src.files}
 
     # ------------------------------------------------------------------ triggers
-    def _needs_summary(self, db: Session, session_ids: list[str]) -> list[str]:
+    def _needs_summary(self, db: Session, session_ids: list[str], *, include_failed: bool = True) -> list[str]:
         """Sessions with turns that no done summary covers yet and no job already queued."""
         out = []
         for sid in session_ids:
@@ -318,7 +323,8 @@ class SummaryService:
             if latest is None:
                 continue
             row = db.scalars(select(SessionSummary).where(SessionSummary.session_id == sid)).first()
-            if row is None or row.status == "failed" or (row.status == "done" and row.covered_through_request_id != latest):
+            if row is None or (include_failed and row.status == "failed") or (
+                    row.status == "done" and row.covered_through_request_id != latest):
                 out.append(sid)  # pending rows are already queued: the sweeper runs them
         return out
 
@@ -347,7 +353,9 @@ class SummaryService:
         with self.sessions() as db:
             ids = list(db.scalars(select(ChatSession.session_id).where(
                 ChatSession.deleted_at.is_(None), ChatSession.last_activity_at < cutoff)))
-            return self._needs_summary(db, ids)
+            # Skip failed rows on the idle sweep so a provider 429 does not retry every minute and
+            # starve interactive chat. New-session / admin retry still re-queues failed summaries.
+            return self._needs_summary(db, ids, include_failed=False)
 
     def pending_jobs(self) -> list[tuple[str, str]]:
         """Queued or abandoned jobs: pending rows whose lease is free or expired (SUM-23)."""

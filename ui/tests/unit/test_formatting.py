@@ -11,6 +11,13 @@ pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 NOW = datetime(2026, 12, 3, 15, 0, tzinfo=timezone.utc)
 
 
+def test_status_pills_mark_api_and_mcp() -> None:
+    ok = fmt.status_pills(api_ok=True, mcp_ok=True)
+    assert "API connected" in ok and "MCP available" in ok and "status-ok" in ok
+    bad = fmt.status_pills(api_ok=False, mcp_ok=False)
+    assert "status-bad" in bad and "status-ok" not in bad
+
+
 def test_progress_message_is_collapsible_and_marks_steps() -> None:
     running = fmt.progress_message(["Reading", "Grounding"], done=False)
     assert running["metadata"] == {"title": "Working…", "status": "pending"}
@@ -45,6 +52,18 @@ def test_trace_markdown() -> None:
                  "local mirror (synthetic)", "environment: LOCAL"):
         assert part in md
     assert fmt.trace_markdown(None, "local").startswith("_No grounding trace")
+
+
+def test_calls_markdown() -> None:
+    md = fmt.calls_markdown(
+        [{"seq": 1, "kind": "llm", "name": "INTENT_ROUTER_PROMPT", "duration_ms": 120, "status": "ok"},
+         {"seq": 2, "kind": "mcp", "name": "resolve_ontology", "duration_ms": 40, "status": "error",
+          "error": "McpError"}],
+        latency_ms=500)
+    assert "Turn latency: **500** ms" in md
+    assert "`INTENT_ROUTER_PROMPT`" in md and "LLM" in md and "MCP" in md
+    assert "error (McpError)" in md
+    assert fmt.calls_markdown(None).startswith("_No underlying API calls")
 
 
 def test_results_note() -> None:

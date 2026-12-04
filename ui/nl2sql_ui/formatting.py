@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from nl2sql_ui.renderers import envelope_from_event, render_blocks
+
 LOCAL_ONLY_MARKERS = ("UNAVAILABLE_LOCALLY", "LOCAL_UNSUPPORTED")
 COMPACTION_NOTE = "Earlier turns were summarized to keep the conversation within limits."
 SIGN_IN_AGAIN = "Your sign-in has expired. Please sign in again."
@@ -37,7 +39,27 @@ def progress_message(labels: list[str], done: bool) -> dict[str, Any]:
 
 
 def terminal_message(event: str, data: dict[str, Any]) -> dict[str, Any]:
-    """The assistant's reply for the event that ends a turn (plan_ui.md §5.2)."""
+    """The assistant's reply for the event that ends a turn (plan_ui.md §5.2 / §5.6)."""
+    envelope = envelope_from_event(event, data)
+    if envelope and envelope.get("blocks"):
+        text = render_blocks(envelope["blocks"])
+        if event == "answer" and data.get("files") and "Downloads" not in text:
+            text += "\n\nThe files are in the **Downloads** tab."
+        meta = None
+        status = envelope.get("status")
+        if status == "not_documented":
+            meta = {"title": "Not documented"}
+        elif status == "unavailable":
+            meta = {"title": "Not available locally"}
+        elif status == "error":
+            meta = {"title": "Could not answer"}
+            if "Try rephrasing" not in text and event == "error":
+                text += "\n\nTry rephrasing it, or name the measure and the filter you mean."
+        msg: dict[str, Any] = {"role": "assistant", "content": text or (data.get("answer") or "")}
+        if meta:
+            msg["metadata"] = meta
+        return msg
+    # Absolute fallback (should be rare)
     if event == "answer":
         text = data.get("answer") or ""
         if data.get("files"):
@@ -97,6 +119,27 @@ def trace_markdown(trace: dict[str, Any] | None, environment: str) -> str:
     return "\n".join(lines)
 
 
+def calls_markdown(calls: list[dict[str, Any]] | None, *, latency_ms: int | None = None) -> str:
+    """Underlying LLM/MCP calls for the last turn (Details → API calls)."""
+    if not calls:
+        return "_No underlying API calls recorded for this reply._"
+    lines = ["### Underlying API calls"]
+    if latency_ms is not None:
+        lines.append(f"Turn latency: **{latency_ms}** ms")
+    lines.append("")
+    lines.append("| # | Kind | Name | ms | Status |")
+    lines.append("| ---: | --- | --- | ---: | --- |")
+    for c in calls:
+        kind = str(c.get("kind") or "").upper() or "?"
+        name = str(c.get("name") or "?")
+        ms = c.get("duration_ms")
+        status = str(c.get("status") or "ok")
+        if c.get("error"):
+            status = f"{status} ({c['error']})"
+        lines.append(f"| {c.get('seq', '')} | {kind} | `{name}` | {ms if ms is not None else '—'} | {status} |")
+    return "\n".join(lines)
+
+
 def results_note(result: dict[str, Any]) -> str:
     shown, total = result.get("shown", 0), result.get("row_count", 0)
     note = f"Showing {shown} of {total} row(s)."
@@ -152,8 +195,29 @@ def thread_messages(body: dict[str, Any]) -> list[dict[str, Any]]:
     if body.get("running_summary"):
         out.append({"role": "assistant", "content": body["running_summary"],
                     "metadata": {"title": "Earlier in this session (summarized)"}})
-    out += [{"role": m["role"], "content": m["text"]} for m in body.get("messages", [])]
+    for m in body.get("messages", []):
+        content = m.get("text") or ""
+        payload = m.get("payload")
+        if m.get("role") == "assistant" and isinstance(payload, dict) and payload.get("blocks"):
+            content = render_blocks(payload["blocks"]) or content
+        out.append({"role": m["role"], "content": content})
     return out
+
+
+def status_pills(*, api_ok: bool | None, mcp_ok: bool | None) -> str:
+    """Header connection chips: green when up, red when down, muted when unknown."""
+    def pill(label: str, ok: bool | None) -> str:
+        if ok is True:
+            cls, title = "status-ok", "up"
+        elif ok is False:
+            cls, title = "status-bad", "down"
+        else:
+            cls, title = "status-bad", "unknown"
+        return (f"<span class='status-pill {cls}' title='{title}'>"
+                f"<span class='dot'></span>{label}</span>")
+    return ("<div class='status-row'>"
+            f"{pill('API connected', api_ok)}{pill('MCP available', mcp_ok)}"
+            "</div>")
 
 
 def context_meter(ctx: dict[str, Any] | None) -> str:

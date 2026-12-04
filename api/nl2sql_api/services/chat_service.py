@@ -95,9 +95,15 @@ class ChatService:
         """``GET /messages``: the conversation as the checkpointer holds it (compacted turns are folded into
         ``running_summary``) and the question the session waits on, if any (for Resume)."""
         state = self._state(user_id, session_id)
-        return {"messages": [{"id": m.id, "role": role_of(m), "text": text_of(m), "request_id": request_id_of(m)}
-                             for m in state.get("messages", [])],
-                "running_summary": state.get("running_summary") or None,
+        out = []
+        for m in state.get("messages", []):
+            item: dict = {"id": m.id, "role": role_of(m), "text": text_of(m), "request_id": request_id_of(m),
+                          "payload": None}
+            kwargs = getattr(m, "additional_kwargs", None) or {}
+            if kwargs.get("answer_payload"):
+                item["payload"] = kwargs["answer_payload"]
+            out.append(item)
+        return {"messages": out, "running_summary": state.get("running_summary") or None,
                 "pending": self.workflow.pending(session_id, user_id)}
 
     def context_info(self, user_id: str, session_id: str) -> dict:

@@ -152,12 +152,71 @@
             ],
             "title": "Answer"
           },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "As Of"
+          },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Blocks"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/CallLogEntry"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/FileOut"
             },
             "title": "Files",
             "type": "array"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "payload_version": {
+            "anyOf": [
+              {
+                "const": "1.0",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Payload Version"
           },
           "request_id": {
             "title": "Request Id",
@@ -192,6 +251,78 @@
           "answer"
         ],
         "title": "AnswerEvent",
+        "type": "object"
+      },
+      "AnswerPayload": {
+        "additionalProperties": true,
+        "description": "Typed chat envelope (§5.6). UI clients render ``blocks`` in order; they never reformat ``d``.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "blocks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "grounding_trace": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grounding Trace"
+          },
+          "payload_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Payload Version",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "answer",
+              "clarification",
+              "not_documented",
+              "error",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "request_id"
+        ],
+        "title": "AnswerPayload",
         "type": "object"
       },
       "BacklogOut": {
@@ -328,9 +459,81 @@
         "title": "BacklogPatchIn",
         "type": "object"
       },
+      "CallLogEntry": {
+        "additionalProperties": false,
+        "description": "One underlying LLM or MCP call for a turn (no prompt/result bodies).",
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "enum": [
+              "llm",
+              "mcp"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "name",
+          "duration_ms"
+        ],
+        "title": "CallLogEntry",
+        "type": "object"
+      },
       "ClarificationEvent": {
         "additionalProperties": false,
         "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/CallLogEntry"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "question": {
             "$ref": "#/components/schemas/PendingQuestion"
           },
@@ -344,6 +547,101 @@
           "question"
         ],
         "title": "ClarificationEvent",
+        "type": "object"
+      },
+      "ColumnMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "code_meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Meaning"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "semantic_type": {
+            "default": "text",
+            "title": "Semantic Type",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value_type": {
+            "default": "string",
+            "enum": [
+              "integer",
+              "decimal",
+              "float",
+              "string",
+              "date",
+              "boolean"
+            ],
+            "title": "Value Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ColumnMeta",
         "type": "object"
       },
       "ConfigOut": {
@@ -537,6 +835,13 @@
       "ErrorEvent": {
         "additionalProperties": false,
         "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/CallLogEntry"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -544,6 +849,17 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "request_id": {
             "anyOf": [
@@ -916,6 +1232,16 @@
             ],
             "title": "Id"
           },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "request_id": {
             "anyOf": [
               {
@@ -992,6 +1318,13 @@
       "NotDocumentedEvent": {
         "additionalProperties": false,
         "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/CallLogEntry"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
           "message": {
             "anyOf": [
               {
@@ -1002,6 +1335,17 @@
               }
             ],
             "title": "Message"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "request_id": {
             "title": "Request Id",
@@ -1277,6 +1621,13 @@
             ],
             "title": "As Of"
           },
+          "column_meta": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnMeta"
+            },
+            "title": "Column Meta",
+            "type": "array"
+          },
           "columns": {
             "items": {
               "type": "string"
@@ -1309,6 +1660,47 @@
               }
             ],
             "title": "Data Through"
+          },
+          "download_urls": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Urls"
+          },
+          "next_page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Page Url"
+          },
+          "page": {
+            "default": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Size"
           },
           "request_id": {
             "title": "Request Id",
@@ -1710,6 +2102,77 @@
           "status"
         ],
         "title": "SummaryOut",
+        "type": "object"
+      },
+      "TurnOut": {
+        "additionalProperties": false,
+        "description": "One logged turn with its underlying call inventory (GET /turns/{request_id}).",
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/CallLogEntry"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "request_id",
+          "question"
+        ],
+        "title": "TurnOut",
         "type": "object"
       },
       "ValidationError": {
@@ -2788,7 +3251,7 @@
     },
     "/v1/sessions/{session_id}/results/{request_id}": {
       "get": {
-        "description": "The rows behind one answer (the UI's Results tab).",
+        "description": "The rows behind one answer (the UI's Results tab). ``limit`` is legacy (= first page size).",
         "operationId": "get_result_v1_sessions__session_id__results__request_id__get",
         "parameters": [
           {
@@ -2814,11 +3277,59 @@
             "name": "limit",
             "required": false,
             "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
               "default": 500,
               "maximum": 1000,
               "minimum": 1,
-              "title": "Limit",
+              "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "set",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Set"
             }
           }
         ],
@@ -2845,6 +3356,85 @@
           }
         },
         "summary": "Get Result",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/results/{request_id}/download": {
+      "get": {
+        "description": "CSV/XLSX of the stored (capped) result for one answered turn.",
+        "operationId": "download_result_v1_sessions__session_id__results__request_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "pattern": "^(csv|xlsx)$",
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "set",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Set"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Result",
         "tags": [
           "v1"
         ]
@@ -2897,6 +3487,58 @@
           }
         },
         "summary": "Resume",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/turns/{request_id}": {
+      "get": {
+        "description": "Underlying LLM/MCP call log for one turn (also stored on ``chat_session_log``).",
+        "operationId": "get_turn_v1_sessions__session_id__turns__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Turn",
         "tags": [
           "v1"
         ]

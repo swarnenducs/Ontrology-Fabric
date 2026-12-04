@@ -19,6 +19,8 @@ from nl2sql_api.rest.deps import current_user, services
 from nl2sql_api.rest.errors import ApiError
 from nl2sql_api.rest.schemas import (
     AnswerEvent,
+    AnswerPayload,
+    CallLogEntry,
     ClarificationEvent,
     ContextOut,
     DoneEvent,
@@ -40,6 +42,7 @@ from nl2sql_api.rest.schemas import (
     SessionOut,
     SessionPage,
     SummaryOut,
+    TurnOut,
 )
 from nl2sql_api.services.chat_service import NothingToResume
 from nl2sql_api.services.container import Services
@@ -82,20 +85,50 @@ def file_out(f: dict[str, Any]) -> FileOut:
 
 # ------------------------------------------------------------------------------------ SSE
 def sse(event: str, data: BaseModel) -> str:
-    return f"event: {event}\ndata: {json.dumps(data.model_dump(mode='json'), ensure_ascii=False)}\n\n"
+    return (f"event: {event}\n"
+            f"data: {json.dumps(data.model_dump(mode='json', exclude_none=True), ensure_ascii=False)}\n\n")
+
+
+def _payload(o: TurnOutcome) -> AnswerPayload | None:
+    if not o.payload:
+        return None
+    data = dict(o.payload)
+    if o.files and not data.get("files"):
+        data["files"] = [file_out(f).model_dump(mode="json") for f in o.files]
+    return AnswerPayload.model_validate(data)
+
+
+def _calls(o: TurnOutcome) -> list[CallLogEntry]:
+    out: list[CallLogEntry] = []
+    for c in o.calls or []:
+        try:
+            out.append(CallLogEntry.model_validate(c))
+        except Exception:  # noqa: BLE001 - skip a malformed entry rather than fail the whole SSE stream
+            continue
+    return out
 
 
 def outcome_events(o: TurnOutcome) -> Iterator[str]:
+    payload = _payload(o)
+    calls = _calls(o)
     if o.status == "needs_input":
-        yield sse("clarification", ClarificationEvent(request_id=o.request_id, question=o.question or {}))
+        yield sse("clarification", ClarificationEvent(request_id=o.request_id, question=o.question or {},
+                                                      payload=payload, calls=calls))
     elif o.status == "not_documented":
-        yield sse("not_documented", NotDocumentedEvent(request_id=o.request_id, message=o.answer))
+        yield sse("not_documented", NotDocumentedEvent(request_id=o.request_id, message=o.answer, payload=payload,
+                                                       calls=calls))
     elif o.status in ("answered", "exported", "summarized"):
-        yield sse("answer", AnswerEvent(request_id=o.request_id, status=o.status, answer=o.answer, trace=o.trace,
-                                        files=[file_out(f) for f in o.files]))
+        files = [file_out(f) for f in o.files]
+        yield sse("answer", AnswerEvent(
+            request_id=o.request_id, status=o.status, answer=o.answer, trace=o.trace, files=files,
+            payload=payload,
+            payload_version=(payload.payload_version if payload else None),
+            blocks=(payload.blocks if payload else None),
+            as_of=(payload.as_of if payload else (o.trace or {}).get("as_of") if o.trace else None),
+            calls=calls))
     else:  # failed | unavailable: the workflow's message is written for the user
         yield sse("error", ErrorEvent(code=o.status, message=o.answer or "The question could not be answered.",
-                                      request_id=o.request_id))
+                                      request_id=o.request_id, payload=payload, calls=calls))
     yield sse("done", DoneEvent(request_id=o.request_id, status=o.status, context_tokens=o.context_tokens))
 
 
@@ -209,11 +242,39 @@ def resume(session_id: str, body: ResumeIn, user: Principal = Depends(current_us
                        lambda: svc.chat.release(session_id, token), pending.get("request_id"))
 
 
+@router.get("/sessions/{session_id}/turns/{request_id}", response_model=TurnOut)
+def get_turn(session_id: str, request_id: str, user: Principal = Depends(current_user),
+             svc: Services = Depends(services)) -> TurnOut:
+    """Underlying LLM/MCP call log for one turn (also stored on ``chat_session_log``)."""
+    return TurnOut.model_validate(svc.history.turn(user.user_id, session_id, request_id))
+
+
 @router.get("/sessions/{session_id}/results/{request_id}", response_model=ResultOut)
-def get_result(session_id: str, request_id: str, limit: int = Query(500, ge=1, le=1000),
+def get_result(session_id: str, request_id: str,
+               limit: int | None = Query(None, ge=1, le=1000),
+               page: int = Query(1, ge=1, le=10_000),
+               page_size: int = Query(500, ge=1, le=1000),
+               set_index: int | None = Query(None, ge=0, le=50, alias="set"),
                user: Principal = Depends(current_user), svc: Services = Depends(services)) -> ResultOut:
-    """The rows behind one answer (the UI's Results tab)."""
-    return ResultOut.model_validate(svc.history.result(user.user_id, session_id, request_id, limit))
+    """The rows behind one answer (the UI's Results tab). ``limit`` is legacy (= first page size)."""
+    size = limit if limit is not None else page_size
+    return ResultOut.model_validate(
+        svc.history.result(user.user_id, session_id, request_id, page=page, page_size=size, set_index=set_index))
+
+
+@router.get("/sessions/{session_id}/results/{request_id}/download")
+def download_result(session_id: str, request_id: str,
+                    format: str = Query("csv", pattern="^(csv|xlsx)$"),
+                    set_index: int | None = Query(None, ge=0, le=50, alias="set"),
+                    user: Principal = Depends(current_user), svc: Services = Depends(services)) -> Response:
+    """CSV/XLSX of the stored (capped) result for one answered turn."""
+    content, filename, media = svc.history.result_download(
+        user.user_id, session_id, request_id, fmt=format, set_index=set_index)
+    return Response(
+        content,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/sessions/{session_id}/context", response_model=ContextOut)

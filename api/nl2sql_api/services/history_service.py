@@ -138,6 +138,24 @@ class HistoryService:
             return [TurnView(r.request_id, r.user_prompt, r.answer_text, r.intent, r.grounding_status, r.row_count,
                              r.created_at) for r in rows]
 
+    def turn(self, user_id: str, session_id: str, request_id: str) -> dict[str, Any]:
+        """One turn's audit fields + underlying call log (``GET /turns/{request_id}``)."""
+        with self.sessions() as db:
+            self.owned(db, user_id, session_id)
+            row = db.scalars(select(ChatSessionLog).where(ChatSessionLog.session_id == session_id,
+                                                          ChatSessionLog.request_id == request_id)).first()
+            if row is None:
+                raise SessionNotFound(request_id)
+            return {
+                "request_id": row.request_id,
+                "question": row.user_prompt,
+                "answer": row.answer_text,
+                "intent": row.intent,
+                "status": row.grounding_status,
+                "latency_ms": row.latency_ms,
+                "calls": list(row.call_log or []),
+            }
+
     def detail(self, user_id: str, session_id: str) -> dict[str, Any]:
         """``GET /v1/sessions/{id}``: the view plus the summary's state, the objects used and the files."""
         with self.sessions() as db:
@@ -177,9 +195,8 @@ class HistoryService:
             db.expunge(row)
             return row
 
-    def result(self, user_id: str, session_id: str, request_id: str, limit: int) -> dict[str, Any]:
-        """``GET /results/{request_id}``: the stored (capped) rows of one answered turn, first ``limit`` rows,
-        for the UI's Results tab. Unknown turn, a turn without rows or a purged result: ``SessionNotFound``."""
+    def _load_result(self, user_id: str, session_id: str, request_id: str,
+                     set_index: int | None = None) -> tuple[dict[str, Any], str | None, Any]:
         from nl2sql_api.graph.results import ResultStore, ResultStoreError
 
         with self.sessions() as db:
@@ -194,12 +211,60 @@ class HistoryService:
             stored = ResultStore(self.s.resolve(self.s.RESULTS_DIR)).load(ref)
         except ResultStoreError as exc:
             raise SessionNotFound(request_id) from exc
+        sets = stored.get("result_sets") or []
+        if set_index is not None and sets:
+            if set_index >= len(sets):
+                raise SessionNotFound(request_id)
+            chosen = sets[set_index]
+            stored = {**stored, "columns": chosen.get("columns") or [], "rows": chosen.get("rows") or [],
+                      "row_count": chosen.get("row_count"), "truncated": bool(chosen.get("truncated"))}
+        return stored, sql, as_of
+
+    def result(self, user_id: str, session_id: str, request_id: str, limit: int | None = None,
+               *, page: int = 1, page_size: int = 500, set_index: int | None = None) -> dict[str, Any]:
+        """``GET /results/{request_id}``: paged rows for the UI's Results tab."""
+        from nl2sql_api.graph.answer_payload import column_meta
+
+        stored, sql, as_of = self._load_result(user_id, session_id, request_id, set_index=set_index)
         rows = list(stored.get("rows") or [])
-        return {"request_id": request_id, "columns": list(stored.get("columns") or []), "rows": rows[:limit],
-                "row_count": int(stored.get("row_count") or len(rows)), "truncated": bool(stored.get("truncated")),
-                "shown": min(limit, len(rows)), "sql": stored.get("sql") or sql,
-                "as_of": stored.get("as_of") or (as_of.isoformat() if as_of else None),
-                "data_through": stored.get("data_through"), "data_mode": stored.get("data_mode")}
+        columns = list(stored.get("columns") or [])
+        size = limit if limit is not None else page_size
+        size = max(1, min(1000, int(size)))
+        page = max(1, int(page))
+        start = (page - 1) * size
+        slice_rows = rows[start:start + size]
+        total = int(stored.get("row_count") or len(rows))
+        sample = rows[0] if rows else []
+        metas = [column_meta(columns[i], sample[i] if i < len(sample) else None) for i in range(len(columns))]
+        base = f"/v1/sessions/{session_id}/results/{request_id}"
+        set_q = f"&set={set_index}" if set_index is not None else ""
+        next_url = None
+        if start + size < len(rows):
+            next_url = f"{base}?page={page + 1}&page_size={size}{set_q}"
+        return {
+            "request_id": request_id, "columns": columns, "column_meta": metas, "rows": slice_rows,
+            "row_count": total, "truncated": bool(stored.get("truncated")), "shown": len(slice_rows),
+            "page": page, "page_size": size, "next_page_url": next_url,
+            "download_urls": {
+                "csv": f"{base}/download?format=csv{set_q}",
+                "xlsx": f"{base}/download?format=xlsx{set_q}",
+            },
+            "sql": stored.get("sql") or sql,
+            "as_of": stored.get("as_of") or (as_of.isoformat() if as_of else None),
+            "data_through": stored.get("data_through"), "data_mode": stored.get("data_mode"),
+        }
+
+    def result_download(self, user_id: str, session_id: str, request_id: str, *, fmt: str = "csv",
+                        set_index: int | None = None) -> tuple[bytes, str, str]:
+        from nl2sql_api.graph.answer_payload import result_to_csv, result_to_xlsx
+
+        stored, _, _ = self._load_result(user_id, session_id, request_id, set_index=set_index)
+        columns = list(stored.get("columns") or [])
+        rows = list(stored.get("rows") or [])
+        if fmt == "xlsx":
+            return (result_to_xlsx(columns, rows), f"{request_id}.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        return result_to_csv(columns, rows), f"{request_id}.csv", "text/csv; charset=utf-8"
 
     def export_file(self, user_id: str, file_id: str) -> tuple[Path, ExportFile]:
         """The file behind ``/v1/exports/{file_id}``: owner-checked, never a client-supplied path (SEC-08)."""

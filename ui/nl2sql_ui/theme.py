@@ -42,5 +42,18 @@ CSS = f"""
   display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8em; font-weight: 600;
   background: #FFFFFF; color: {PURPLE}; margin-left: 8px;
 }}
+.status-row {{ margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+.status-pill {{
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: 0.78em; font-weight: 600; background: rgba(255,255,255,0.18); color: #FFFFFF;
+  border: 1px solid rgba(255,255,255,0.35);
+}}
+.status-pill .dot {{
+  width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+}}
+.status-ok .dot {{ background: #22C55E; box-shadow: 0 0 0 2px rgba(34,197,94,0.35); }}
+.status-bad .dot {{ background: #EF4444; box-shadow: 0 0 0 2px rgba(239,68,68,0.35); }}
+.status-ok {{ border-color: rgba(34,197,94,0.65); }}
+.status-bad {{ border-color: rgba(239,68,68,0.65); }}
 .context-meter {{ font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; color: {PURPLE}; }}
 """

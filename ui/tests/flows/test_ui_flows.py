@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 Q1 = "What is the agreement price for each product on agreement 0000012345?"
 # positions in UiController.render(...)
 CHAT, STATE, MSG, BTN0 = 0, 1, 2, 3
-RESULTS, NOTE, SQL, TRACE, DOWNLOADS, METER, HISTORY, CARD, HEADER = range(9, 18)
+RESULTS, NOTE, SQL, TRACE, CALLS, DOWNLOADS, METER, HISTORY, CARD, HEADER = range(9, 19)
 
 
 def last(gen) -> tuple:
@@ -52,6 +52,7 @@ def test_ui01_ask_streams_progress_then_answer_with_details(controller: UiContro
     assert len(out[RESULTS]["value"]["data"]) == 3 and out[NOTE] == "Showing 3 of 3 row(s)."
     assert out[SQL].startswith("SELECT TOP (500)")
     assert "`dbo.fact_agreement_item`" in out[TRACE] and "as of **2026-10-19**" in out[TRACE]
+    assert "`INTENT_ROUTER_PROMPT`" in out[CALLS] and "`resolve_ontology`" in out[CALLS]
     assert "LOCAL" in out[HEADER] and "as of 2026-10-19" in out[HEADER] and "local-dev" in out[HEADER]
     assert "150 / 16,000 tokens" in out[METER]
     assert len(out[HISTORY]["choices"]) == 1 and out[HISTORY]["choices"][0][0].startswith("Today · What is the agre")
@@ -97,7 +98,7 @@ def test_not_documented_local_only_and_failure_cards(controller: UiController) -
     out = last(controller.send("Is this deal margin accretive?", state))
     assert "Available only in the Azure environment" in contents(out)[-1]
     out = last(controller.send("boom", state))
-    assert "could not be answered" in contents(out)[-1] and "Try rephrasing" in contents(out)[-1]
+    assert "Could not answer" in contents(out)[-1] and "Try rephrasing" in contents(out)[-1]
 
 
 # ---------------------------------------------------------------------- UI-03

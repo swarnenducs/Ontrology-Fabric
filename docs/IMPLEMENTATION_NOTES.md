@@ -404,6 +404,30 @@ The user asked for the API, MCP server and UI in different folders that **share 
 
 ---
 
+## 4p. Typed answer payloads (§5.6 / improvement plan)
+
+| ID | Decision | Why |
+|---|---|---|
+| D5.6-1 | API owns shape + display formatting; UI only renders `blocks` in order. Contract: `docs/typed_answer_payload_contract.md`. | User direction; React team shares the same contract. |
+| D5.6-2 | New `api/nl2sql_api/graph/answer_payload.py`: ValueCells `{v,d}`, shape detection (scalar/record/list/table), notices, CSV + minimal XLSX (no openpyxl). | Keep display identical across Gradio, React, downloads. |
+| D5.6-3 | `answer` string kept as synthesis prose for back-compat; SSE also emits `payload_version` / `blocks` / nested `payload`. Checkpoint `AIMessage.additional_kwargs["answer_payload"]` feeds Resume. | Existing tests and older clients keep working. |
+| D5.6-4 | `GET …/results/{id}` gains `column_meta`, `page` / `page_size`, `next_page_url`, `download_urls`; new `…/download?format=csv\|xlsx`. | Plan §5.6 large tables. |
+| D5.6-5 | Gradio: `ui/nl2sql_ui/renderers.py` registry + escaping; `formatting.terminal_message` prefers the envelope (legacy SSE still mapped). | Thin UI; unknown `type` → collapsed JSON. |
+
+---
+
+## 4q. Phase 14 decisions (Azure readiness)
+
+| ID | Decision | Why |
+|---|---|---|
+| D14-1 | Multi-target root `Dockerfile` (`mcp` / `api` / `ui`) + `docker-compose.yml`; ODBC Driver 18 in the base stage. | Three-process layout (D7b); one build context. |
+| D14-2 | `scripts/startup.sh` migrates then serves the API; MCP/UI use env `*_HOST=0.0.0.0` inside the image. | App Service / Container Apps single command. |
+| D14-3 | `scripts/check_fabric_drift.py` compares ontology typed columns to SQLite (local) or `INFORMATION_SCHEMA` (azure); exits 1 on missing documented columns; never writes YAML. | Plan §4 drift; Phase 14 exit. |
+| D14-4 | `docs/DEPLOY_AZURE.md` + `docs/RELEASE_CHECKLIST.md` (§E). Image build **not run** — Docker absent on the Phase 14 workstation (same as Phase 0). | Honest exit criterion. |
+| D14-5 | `pytest -m env_azure --collect-only` → 10 tests (CM-05 mssql × 9 + CM-07). No new live-Azure tests without a server. | Selectable A suite. |
+
+---
+
 ## 5. Open questions (for the Phase 0 checkpoint)
 
 1. **Python is not installed.** Which version should I target? 3.12 is recommended for wide wheel availability (`chromadb`, `pyodbc`, `pyarrow`). Install it via `winget install Python.Python.3.12`, then I create `.venv` in the repo.

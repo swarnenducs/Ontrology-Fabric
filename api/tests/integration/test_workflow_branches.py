@@ -74,6 +74,10 @@ def test_data_query_happy_path(kit: Kit) -> None:
     (log,) = kit.rows(ChatSessionLog)
     assert log.request_id == state["request_id"] and log.row_count == 3 and log.attempt_count == 1
     assert kit.mcp.calls_to("validate_sql")[0]["grounding"]["agreement_price_requested"] is True
+    kinds = {(c.get("kind"), c.get("name")) for c in (log.call_log or [])}
+    assert ("llm", "INTENT_ROUTER_PROMPT") in kinds and ("mcp", "resolve_ontology") in kinds
+    assert ("mcp", "execute_readonly_sql") in kinds and ("llm", "ANSWER_SYNTHESIS_PROMPT") in kinds
+    assert state.get("call_log") and all(c.get("status") == "ok" for c in state["call_log"])
 
 
 def test_clarification_interrupts_and_resumes_on_the_same_thread(kit: Kit) -> None:

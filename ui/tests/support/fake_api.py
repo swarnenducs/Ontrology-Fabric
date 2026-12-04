@@ -176,7 +176,20 @@ class FakeApi:
                  "formulas": ["AGREEMENT_DERIVED_EA_AMOUNT"], "filters": ["CONDITION_TYPE = 'ZBPR'"], "joins": [],
                  "as_of": "2026-10-19", "row_count": 3, "truncated": False, "data_mode": "local_mirror", "sql": SQL,
                  "caveats": []}
-        return {"request_id": rid, "status": "answered", "answer": answer, "trace": trace, "files": []}
+        calls = [
+            {"seq": 1, "kind": "llm", "name": "INTENT_ROUTER_PROMPT", "duration_ms": 120, "status": "ok"},
+            {"seq": 2, "kind": "mcp", "name": "resolve_ontology", "duration_ms": 40, "status": "ok"},
+            {"seq": 3, "kind": "llm", "name": "GROUNDING_PROMPT", "duration_ms": 200, "status": "ok"},
+            {"seq": 4, "kind": "llm", "name": "SQL_GENERATION_PROMPT", "duration_ms": 180, "status": "ok"},
+            {"seq": 5, "kind": "mcp", "name": "validate_sql", "duration_ms": 15, "status": "ok"},
+            {"seq": 6, "kind": "mcp", "name": "execute_readonly_sql", "duration_ms": 30, "status": "ok"},
+            {"seq": 7, "kind": "llm", "name": "ANSWER_SYNTHESIS_PROMPT", "duration_ms": 150, "status": "ok"},
+        ]
+        for t in s["turns"]:
+            if t["request_id"] == rid:
+                t["calls"] = calls
+                t["latency_ms"] = 735
+        return {"request_id": rid, "status": "answered", "answer": answer, "trace": trace, "files": [], "calls": calls}
 
     def _run(self, sid: str, question: str, resume: dict[str, Any] | None = None) -> list[tuple[str, dict]]:
         s = self.sessions[sid]
@@ -245,6 +258,10 @@ class FakeApi:
             self.tokens[token] = body["user_id"]
             return self._json(request, 200, {"access_token": token, "token_type": "Bearer",
                                              "expires_in": body.get("ttl_s", 3600)})
+        if path == "/health" and method == "GET":
+            return self._json(request, 200, {"status": "ok"})
+        if path == "/ready" and method == "GET":
+            return self._json(request, 200, {"status": "ready"})
         auth = request.headers.get("authorization", "")
         user = self.tokens.get(auth.removeprefix("Bearer "))
         if user is None:
@@ -313,6 +330,16 @@ class FakeApi:
             return self._json(request, 200, {"context_tokens": s["context_tokens"], "budget_tokens": 16000,
                                              "compact_at_tokens": 12000, "compaction_count": s["compactions"],
                                              "compaction_failed": False, "last_snapshot_at": None})
+        if action == "turns" and method == "GET" and len(rest) >= 2:
+            turn = next((t for t in s["turns"] if t["request_id"] == rest[1]), None)
+            if turn is None:
+                return self._error(request, 404, "not_found", "Not found.")
+            return self._json(request, 200, {
+                "request_id": rest[1], "question": turn.get("question") or "",
+                "answer": next((m["text"] for m in s["messages"] if m.get("request_id") == rest[1]
+                                and m.get("role") == "assistant"), None),
+                "intent": "analytics", "status": "answered" if turn.get("rows") else None,
+                "latency_ms": turn.get("latency_ms"), "calls": list(turn.get("calls") or [])})
         if action == "results":
             turn = next((t for t in s["turns"] if t["request_id"] == rest[1] and t.get("rows")), None)
             if turn is None:

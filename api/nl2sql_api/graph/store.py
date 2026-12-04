@@ -63,7 +63,8 @@ class TurnStore:
                 answer_text=fields.get("answer"), result_ref=fields.get("result_ref"), dialect=fields.get("dialect"),
                 app_env=fields.get("app_env"), validation_issues=fields.get("validation_issues") or [],
                 attempt_count=fields.get("attempts") or 0, row_count=fields.get("row_count"),
-                as_of_date=_as_date(fields.get("as_of")), latency_ms=fields.get("latency_ms")))
+                as_of_date=_as_date(fields.get("as_of")), latency_ms=fields.get("latency_ms"),
+                call_log=list(fields.get("call_log") or [])))
 
     # ------------------------------------------------------------------ snapshots (CM-18)
     def save_snapshot(self, *, session_id: str, user_id: str, summary_text: str, tokens_before: int,

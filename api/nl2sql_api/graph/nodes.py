@@ -23,6 +23,14 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from nl2sql_api.config import Settings
+from nl2sql_api.graph.answer_payload import (
+    blocks_from_result,
+    file_block,
+    make_payload,
+    notice_block,
+    payload_status_for,
+    text_block,
+)
 from nl2sql_api.graph.context import (
     compaction_payload,
     history_tokens,
@@ -105,6 +113,30 @@ class Nodes:
     def __init__(self, deps: Deps) -> None:
         self.d = deps
         self.s = deps.settings
+        # request_id -> call entries. Survives LangGraph's per-node context.run (ContextVar does not).
+        self._call_bags: dict[str, list[dict[str, Any]]] = {}
+
+    def turn_calls(self, request_id: str | None) -> list[dict[str, Any]]:
+        if not request_id:
+            return []
+        return list(self._call_bags.get(request_id) or [])
+
+    def _reset_calls(self, request_id: str) -> None:
+        self._call_bags[request_id] = []
+
+    def _record_call(self, request_id: str | None, kind: str, name: str, started: float, *,
+                     status: str = "ok", error: str | None = None) -> None:
+        if not request_id:
+            return
+        bag = self._call_bags.setdefault(request_id, [])
+        bag.append({
+            "seq": len(bag) + 1,
+            "kind": kind,
+            "name": name,
+            "duration_ms": max(0, int((time.perf_counter() - started) * 1000)),
+            "status": status,
+            "error": error,
+        })
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -115,11 +147,29 @@ class Nodes:
             raise ValueError("the workflow needs configurable.thread_id (session id) and configurable.user_id")
         return session_id, user_id
 
-    def _llm(self, prompt: str, payload: dict[str, Any]):
+    def _llm(self, state: GraphState, prompt: str, payload: dict[str, Any]):
+        rid = state.get("request_id")
+        started = time.perf_counter()
         try:
-            return self.d.llm.invoke(prompt, payload, get_prompt(prompt).output_model)
+            out = self.d.llm.invoke(prompt, payload, get_prompt(prompt).output_model)
+            self._record_call(rid, "llm", prompt, started)
+            return out
         except Exception as exc:  # timeout, rate limit, malformed output: the turn ends with a clear message
-            log.warning("prompt %s failed: %s", prompt, type(exc).__name__)
+            name = type(exc).__name__
+            self._record_call(rid, "llm", prompt, started, status="error", error=name)
+            log.warning("prompt %s failed: %s", prompt, name)
+            text = f"{name}: {exc}".lower()
+            if "ratelimit" in name.lower() or "rate limit" in text or "429" in text:
+                raise _Failed(
+                    "The language model is rate-limited right now (provider 429). "
+                    "Wait a minute and try again, or raise your API quota."
+                ) from exc
+            if "authentication" in text or "unauthorized" in text or "invalid api key" in text or "401" in text:
+                raise _Failed(
+                    "The language model rejected the API key. Check LLM_API_KEY in api/.env."
+                ) from exc
+            if "timeout" in name.lower() or "timed out" in text:
+                raise _Failed("The language model timed out. Please try again.") from exc
             raise _Failed("The language model did not give a usable answer. Please try again.") from exc
 
     def _window(self, state: GraphState) -> tuple[str, list[dict[str, str]]]:
@@ -128,10 +178,16 @@ class Nodes:
         return history_window(self.d.counter, state.get("running_summary"), state.get("messages", []),
                               self.s.CONTEXT_MAX_TOKENS, exclude_ids=frozenset({f"{rid}:q"}))
 
-    def _mcp(self, fn, *args):
+    def _mcp(self, state: GraphState, fn, *args):
+        rid = state.get("request_id")
+        name = getattr(fn, "__name__", None) or getattr(getattr(fn, "func", None), "__name__", None) or "mcp_call"
+        started = time.perf_counter()
         try:
-            return fn(*args)
+            out = fn(*args)
+            self._record_call(rid, "mcp", name, started)
+            return out
         except McpError as exc:
+            self._record_call(rid, "mcp", name, started, status="error", error=type(exc).__name__)
             raise _Failed(str(exc)) from exc
 
     # ------------------------------------------------------------------ manage_context (§9.4)
@@ -143,6 +199,7 @@ class Nodes:
         history = list(state.get("messages", []))
         if not rid or any(request_id_of(m) == rid for m in history):
             rid = uuid.uuid4().hex
+        self._reset_calls(rid)
         question = (state.get("question") or "").strip()
         summary = state.get("running_summary") or ""
         tokens = history_tokens(self.d.counter, summary, history)
@@ -153,12 +210,16 @@ class Nodes:
             plan = plan_compaction(history, self.s.CONTEXT_KEEP_TURNS)
             if plan is not None:
                 target = max(64, self.s.CONTEXT_MAX_TOKENS // 4)
+                started = time.perf_counter()
                 try:
                     payload = compaction_payload(self.d.counter, summary, plan.dropped, target,
                                                  self.s.CONTEXT_MAX_TOKENS)
                     out = self.d.llm.invoke("CONTEXT_COMPACTION_PROMPT", payload,
                                             get_prompt("CONTEXT_COMPACTION_PROMPT").output_model)
+                    self._record_call(rid, "llm", "CONTEXT_COMPACTION_PROMPT", started)
                 except Exception as exc:  # CM-20: never fail the turn; the window truncates, retry next turn
+                    self._record_call(rid, "llm", "CONTEXT_COMPACTION_PROMPT", started, status="error",
+                                      error=type(exc).__name__)
                     log.error("context compaction failed for session %s (%s); truncating this turn",
                               session_id, type(exc).__name__)
                     update["compaction_failed"] = True
@@ -180,7 +241,7 @@ class Nodes:
             return {"intent": state["forced_intent"], "export_formats": list(state.get("forced_formats") or [])}
         summary, turns = self._window(state)
         try:
-            out = self._llm("INTENT_ROUTER_PROMPT", {"question": state["question"], "running_summary": summary,
+            out = self._llm(state, "INTENT_ROUTER_PROMPT", {"question": state["question"], "running_summary": summary,
                                                      "recent_turns": turns, "has_results": bool(state.get("turn_results"))})
         except _Failed as f:
             return {"failure": str(f)}
@@ -190,12 +251,12 @@ class Nodes:
     def ground_question(self, state: GraphState) -> dict[str, Any]:
         question = state["question"]
         try:
-            res = self._mcp(self.d.mcp.resolve_ontology, question, _latest_clarifications(state.get("clarifications", [])))
+            res = self._mcp(state, self.d.mcp.resolve_ontology, question, _latest_clarifications(state.get("clarifications", [])))
             update: dict[str, Any] = {"mcp_context": res.context, "context_yaml": res.context_yaml, "clarify": None}
             if res.status == "not_documented":
                 return {**update, "not_documented": res.not_documented or ["The request is not in the ontology."]}
             summary, turns = self._window(state)
-            out = self._llm("GROUNDING_PROMPT", {
+            out = self._llm(state, "GROUNDING_PROMPT", {
                 "question": question, "context_yaml": res.context_yaml, "data_mode": self.d.data_mode,
                 "clarifications_given": _latest_clarifications(state.get("clarifications", [])),
                 "running_summary": summary, "recent_turns": turns})
@@ -242,7 +303,7 @@ class Nodes:
     def generate_sql(self, state: GraphState) -> dict[str, Any]:
         summary, turns = self._window(state)
         try:
-            out = self._llm("SQL_GENERATION_PROMPT", {
+            out = self._llm(state, "SQL_GENERATION_PROMPT", {
                 "question": state["question"], "context_yaml": state.get("context_yaml") or "",
                 "grounding": state.get("grounding") or {}, "row_cap": self.s.QUERY_ROW_CAP,
                 "running_summary": summary, "recent_turns": turns})
@@ -253,7 +314,7 @@ class Nodes:
 
     def validate_sql(self, state: GraphState) -> dict[str, Any]:
         try:
-            v = self._mcp(self.d.mcp.validate_sql, state["sql"], grounding_flags(state["question"], state.get("grounding")))
+            v = self._mcp(state, self.d.mcp.validate_sql, state["sql"], grounding_flags(state["question"], state.get("grounding")))
         except _Failed as f:
             return {"failure": str(f)}
         return {"validation": v.model_dump(),
@@ -262,7 +323,7 @@ class Nodes:
     def execute_sql(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         session_id, _ = self._ids(config)
         try:
-            q = self._mcp(self.d.mcp.execute_readonly_sql, state["sql"],
+            q = self._mcp(state, self.d.mcp.execute_readonly_sql, state["sql"],
                           grounding_flags(state["question"], state.get("grounding")))
         except _Failed as f:
             return {"failure": str(f)}
@@ -289,7 +350,7 @@ class Nodes:
         issues = validation.get("errors", []) if validation.get("status") == "invalid" else []
         attempt = (state.get("attempts") or 0) + 1
         try:
-            out = self._llm("SQL_CORRECTION_PROMPT", {
+            out = self._llm(state, "SQL_CORRECTION_PROMPT", {
                 "question": state["question"], "context_yaml": state.get("context_yaml") or "",
                 "failed_sql": state.get("sql") or "", "validation_issues": issues, "db_error": state.get("db_error"),
                 "attempt": attempt, "max_attempts": self.s.SQL_MAX_ATTEMPTS, "row_cap": self.s.QUERY_ROW_CAP})
@@ -315,7 +376,7 @@ class Nodes:
         turns = turns + [t for t in ({"role": "user" if isinstance(m, HumanMessage) else "assistant",
                                       "content": text_of(m)} for m in current) if t not in turns]
         try:
-            out = self._llm("PROCEDURE_PARAM_PROMPT", {
+            out = self._llm(state, "PROCEDURE_PARAM_PROMPT", {
                 "question": state["question"], "procedure": entry["procedure"], "purpose": entry.get("purpose", ""),
                 "parameters": entry.get("parameters", []), "running_summary": summary, "recent_turns": turns})
         except _Failed as f:
@@ -334,7 +395,7 @@ class Nodes:
         session_id, _ = self._ids(config)
         name = state["procedure"]["procedure"]
         try:
-            out = self._mcp(self.d.mcp.execute_documented_procedure, name, state.get("params") or {})
+            out = self._mcp(state, self.d.mcp.execute_documented_procedure, name, state.get("params") or {})
         except _Failed as f:
             return {"failure": str(f)}
         if out.status == "ok" and out.result_sets:
@@ -384,24 +445,50 @@ class Nodes:
         res = state["result"]
         trace = self._trace(state)
         try:
-            out = self._llm("ANSWER_SYNTHESIS_PROMPT", {
+            out = self._llm(state, "ANSWER_SYNTHESIS_PROMPT", {
                 "question": state["question"], "trace": trace.model_dump(), "columns": res["columns"],
                 "rows_preview": res["preview"], "row_count": res["row_count"], "truncated": res["truncated"],
                 "aggregates": res["aggregates"]})
-            answer = out.answer
+            prose = out.answer
         except _Failed:  # the data is there; answer without the model's prose
-            answer = (f"The query returned {res['row_count']:,} row(s)"
-                      f"{' (truncated at the row cap)' if res['truncated'] else ''}. See the table and the trace.")
+            prose = (f"The query returned {res['row_count']:,} row(s)"
+                     f"{' (truncated at the row cap)' if res['truncated'] else ''}. See the table and the trace.")
+        session_id = (res.get("result_ref") or "").partition("/")[0] or None
+        # Prefer full stored rows (and multi-result-sets) when available for accurate shaping.
+        stored: dict[str, Any] = {}
+        if res.get("result_ref"):
+            try:
+                stored = self.d.results.load(res["result_ref"])
+            except ResultStoreError:
+                stored = {}
+        columns = list(stored.get("columns") or res["columns"])
+        rows = list(stored.get("rows") or res.get("preview") or [])
+        result_sets = stored.get("result_sets")
+        blocks = blocks_from_result(
+            columns=columns, rows=rows, row_count=int(stored.get("row_count") or res["row_count"]),
+            truncated=bool(stored.get("truncated") if "truncated" in stored else res["truncated"]),
+            text=prose, session_id=session_id, request_id=state["request_id"],
+            result_sets=[{**s, "columns": s.get("columns"), "rows": s.get("rows"),
+                          "row_count": s.get("row_count"), "truncated": s.get("truncated")}
+                         for s in result_sets] if result_sets else None)
+        if trace.as_of:
+            for b in blocks:
+                if b.get("type") == "scalar" and not b.get("as_of"):
+                    b["as_of"] = trace.as_of
+        payload = make_payload(status="answer", request_id=state["request_id"], blocks=blocks,
+                               as_of=trace.as_of, grounding_trace=trace.model_dump())
+        # Flat ``answer`` stays the synthesis prose for older clients; UIs prefer ``payload.blocks``.
         ref = TurnResult(request_id=state["request_id"], question=state["question"], columns=res["columns"],
-                         row_count=res["row_count"], truncated=res["truncated"], answer=answer,
+                         row_count=res["row_count"], truncated=res["truncated"], answer=prose,
                          trace=trace.model_dump(), result_ref=res["result_ref"])
-        return {"answer": answer, "grounding_trace": trace.model_dump(), "status": "answered", "turn_results": [ref]}
+        return {"answer": prose, "answer_payload": payload, "grounding_trace": trace.model_dump(),
+                "status": "answered", "turn_results": [ref]}
 
     def describe_object(self, state: GraphState) -> dict[str, Any]:
         found = []
         try:
             for name in _describe_candidates(state["question"]):
-                out = self._mcp(self.d.mcp.describe_object, name)
+                out = self._mcp(state, self.d.mcp.describe_object, name)
                 if out.status == "ok":
                     found.extend(out.matches)
                     break
@@ -414,9 +501,12 @@ class Nodes:
             head = f"**{m.name}** ({m.kind.replace('_', ' ')}{', ' + m.object if m.object and m.object != m.name else ''})"
             details = "; ".join(f"{k}: {v}" for k, v in m.definition.items() if v not in (None, "", [], {}))
             lines.append(f"- {head}: {details}" if details else f"- {head}")
+        prose = "From the ontology:\n" + "\n".join(lines)
         trace = GroundingTrace(objects=sorted({m.object for m in found if m.object}), data_mode=self.d.data_mode,
                                caveats=["Answered from the ontology; no data was queried."])
-        return {"answer": "From the ontology:\n" + "\n".join(lines), "status": "answered",
+        payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)],
+                               grounding_trace=trace.model_dump())
+        return {"answer": prose, "answer_payload": payload, "status": "answered",
                 "grounding_trace": trace.model_dump()}
 
     def respond_not_documented(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
@@ -424,10 +514,16 @@ class Nodes:
         items = state.get("not_documented") or ["Not documented in the ontology."]
         self.d.store.add_backlog(session_id=session_id, user_id=user_id,
                                  items=[(item[:4000], f"question: {state['question']}"[:4000]) for item in items])
+        reason = "\n".join(f"- {i}" for i in items)
         answer = ("NOT_DOCUMENTED: I can only answer from documented tables, views, metrics and codes, and this "
-                  "request needs something that is not documented:\n" + "\n".join(f"- {i}" for i in items) +
+                  "request needs something that is not documented:\n" + reason +
                   "\nIt has been added to the ontology backlog for the data team.")
-        return {"answer": answer, "status": "not_documented"}
+        message = ("This isn't documented in the Gold Layer ontology:\n" + reason +
+                   "\nIt has been logged for the data team.")
+        payload = make_payload(
+            status="not_documented", request_id=state["request_id"],
+            blocks=[notice_block("warning", "NOT_DOCUMENTED", "Not documented", message)])
+        return {"answer": answer, "answer_payload": payload, "status": "not_documented"}
 
     def respond_failure(self, state: GraphState) -> dict[str, Any]:
         reason = state.get("failure")
@@ -442,7 +538,14 @@ class Nodes:
                           f"{state['db_error']}")
             else:
                 reason = "I could not answer this request."
-        return {"answer": reason, "status": state.get("status") or "failed"}
+        status = state.get("status") or "failed"
+        level = "info" if status == "unavailable" else "error"
+        code = "UNAVAILABLE" if status == "unavailable" else "FAILED"
+        title = "Available only in the Azure environment" if status == "unavailable" else "Could not answer"
+        payload = make_payload(
+            status=payload_status_for(status), request_id=state["request_id"],
+            blocks=[notice_block(level, code, title, reason)])
+        return {"answer": reason, "answer_payload": payload, "status": status}
 
     # ------------------------------------------------------------------ exports
     def plan_document(self, state: GraphState) -> dict[str, Any]:
@@ -453,7 +556,7 @@ class Nodes:
             return {"failure": "There are no results in this session to export yet. Ask a data question first."}
         formats = state.get("export_formats") or ["pdf"]
         try:
-            spec = self._llm("DOCUMENT_PLANNER_PROMPT", {
+            spec = self._llm(state, "DOCUMENT_PLANNER_PROMPT", {
                 "request": state["question"], "format": formats[0],
                 "results": [{k: r[k] for k in ("request_id", "question", "columns", "row_count", "answer", "trace")}
                             for r in refs]})
@@ -477,7 +580,7 @@ class Nodes:
                 stored = self.d.results.load(refs[rid]["result_ref"])
                 results.append({"request_id": rid, "columns": stored["columns"], "rows": stored["rows"],
                                 "row_count": stored.get("row_count"), "truncated": bool(stored.get("truncated"))})
-            file = self._mcp(self.d.mcp.generate_report, fmt, plan, results)
+            file = self._mcp(state, self.d.mcp.generate_report, fmt, plan, results)
         except ResultStoreError:
             return {"failure": "A stored result needed for this report is no longer available."}
         except _Failed as f:
@@ -496,7 +599,14 @@ class Nodes:
                 "pages": file.pages, "request_ids": wanted, "turn": state["request_id"]}
         line = f"Your {fmt.upper()} report is ready: {file.file_name} ({file.pages} pages)."
         answer = f"{state['answer']}\n{line}" if state.get("answer") else line
-        return {"files": [info], "answer": answer, "status": "exported"}
+        prev = dict(state.get("answer_payload") or {})
+        blocks = list(prev.get("blocks") or ([text_block(state["answer"])] if state.get("answer") else []))
+        blocks.append(file_block(info))
+        blocks.append(text_block(line))
+        payload = make_payload(status="answer", request_id=state["request_id"], blocks=blocks,
+                               as_of=prev.get("as_of"), grounding_trace=state.get("grounding_trace") or prev.get("grounding_trace"),
+                               files=[info])
+        return {"files": [info], "answer": answer, "answer_payload": payload, "status": "exported"}
 
     def call_ppt_mcp(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         return self._render(state, config, "pptx")
@@ -520,18 +630,25 @@ class Nodes:
     def save_summary(self, state: GraphState) -> dict[str, Any]:
         gen = state.get("generation") or {}
         if gen.get("empty"):  # sessions with no turns get no summary (plan.md §9.4)
-            return {"answer": "This session has no questions yet, so there is nothing to summarize.",
-                    "status": "summarized"}
+            prose = "This session has no questions yet, so there is nothing to summarize."
+            payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)])
+            return {"answer": prose, "answer_payload": payload, "status": "summarized"}
         if gen.get("summary_status") == "done":
-            return {"answer": gen["summary_text"], "status": "summarized"}
-        return {"answer": "The session summary could not be written right now; it is marked as pending and "
-                          "will be retried.", "status": "failed"}
+            prose = gen["summary_text"]
+            payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)])
+            return {"answer": prose, "answer_payload": payload, "status": "summarized"}
+        prose = ("The session summary could not be written right now; it is marked as pending and "
+                 "will be retried.")
+        payload = make_payload(status="error", request_id=state["request_id"],
+                               blocks=[notice_block("warning", "SUMMARY_PENDING", "Summary pending", prose)])
+        return {"answer": prose, "answer_payload": payload, "status": "failed"}
 
     # ------------------------------------------------------------------ log_turn
     def log_turn(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         session_id, user_id = self._ids(config)
         rid = state["request_id"]
         answer = state.get("answer") or ""
+        payload = state.get("answer_payload")
         res = state.get("result") or {}
         gen = state.get("generation") or {}
         grounding = state.get("grounding") or {}
@@ -546,8 +663,15 @@ class Nodes:
             "app_env": "local" if self.s.is_local else "azure", "validation_issues": state.get("issues_seen", []),
             "attempts": state.get("attempts") or 0, "row_count": res.get("row_count"),
             "as_of": res.get("data_through") or res.get("as_of"),
-            "latency_ms": int((time.time() - (state.get("started_at") or time.time())) * 1000)})
-        return {"messages": [AIMessage(answer, id=f"{rid}:a", additional_kwargs={"request_id": rid})]}
+            "latency_ms": int((time.time() - (state.get("started_at") or time.time())) * 1000),
+            "call_log": state.get("call_log") or self.turn_calls(rid)})
+        kwargs: dict[str, Any] = {"request_id": rid}
+        if payload:
+            kwargs["answer_payload"] = payload
+        calls = state.get("call_log") or self.turn_calls(rid)
+        self._call_bags.pop(rid, None)
+        return {"messages": [AIMessage(answer, id=f"{rid}:a", additional_kwargs=kwargs)],
+                "call_log": calls}
 
 
 # ---------------------------------------------------------------------- routers

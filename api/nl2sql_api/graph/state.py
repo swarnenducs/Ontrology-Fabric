@@ -64,15 +64,18 @@ class GraphState(TypedDict, total=False):
     issues_seen: list[dict[str, Any]]
     result: dict[str, Any] | None  # summary + preview; full rows in the result store (result_ref)
     answer: str | None
+    answer_payload: dict[str, Any] | None  # typed blocks envelope (§5.6); Resume re-renders from this
     grounding_trace: dict[str, Any] | None
     not_documented: list[str]
     status: str | None  # answered | not_documented | failed | unavailable | exported | summarized
     failure: str | None  # a user-safe reason when the turn cannot be answered
+    call_log: list[dict[str, Any]]  # underlying LLM/MCP calls this turn (names + timings; no bodies)
 
 
 TURN_DEFAULTS: dict[str, Any] = {
     "intent": None, "export_formats": [], "mcp_context": None, "context_yaml": None, "grounding": None,
     "strategy": None, "clarify": None, "clarify_rounds": 0, "procedure": None, "params": {}, "generation": None,
     "sql": None, "validation": None, "db_error": None, "attempts": 0, "issues_seen": [], "result": None,
-    "answer": None, "grounding_trace": None, "not_documented": [], "status": None, "failure": None,
+    "answer": None, "answer_payload": None, "grounding_trace": None, "not_documented": [], "status": None,
+    "failure": None, "call_log": [],
 }

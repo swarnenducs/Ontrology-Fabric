@@ -26,6 +26,7 @@ ID_ROUTES = [
     ("POST", "/v1/sessions/{sid}/resume", {"answer": "agreement price"}),
     ("GET", "/v1/sessions/{sid}/context", None),
     ("GET", "/v1/sessions/{sid}/results/{rid}", None),
+    ("GET", "/v1/sessions/{sid}/results/{rid}/download", None),
     ("POST", "/v1/sessions/{sid}/end", None),
     ("POST", "/v1/sessions/{sid}/exports", {"format": "pdf"}),
     ("POST", "/v1/sessions/{sid}/feedback", {"request_id": "{rid}", "rating": -1}),

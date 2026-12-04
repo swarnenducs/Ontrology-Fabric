@@ -153,6 +153,8 @@ class ChatSessionLog(Base):
     as_of_date: Mapped[date | None] = mapped_column(DateOnly)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Underlying LLM/MCP calls for this turn (migration 0004); names + timings, never prompt/result bodies.
+    call_log: Mapped[list[Any] | None] = mapped_column(JsonText)
 
     __table_args__ = (Index(None, "session_id", "created_at"),)
 

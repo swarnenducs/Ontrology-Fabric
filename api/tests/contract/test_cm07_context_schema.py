@@ -35,7 +35,8 @@ EXPECTED: dict[str, dict[str, tuple[str, int | None, bool]]] = {
         "metrics_used": (J, None, True), "generated_sql": (T, None, True), "answer_text": (T, None, True),
         "result_ref": (S, 512, True), "dialect": (S, 16, True), "app_env": (S, 16, True),
         "validation_issues": (J, None, True), "attempt_count": (I, None, False), "row_count": (I, None, True),
-        "as_of_date": (D, None, True), "latency_ms": (I, None, True), "created_at": (DT, None, False)},
+        "as_of_date": (D, None, True), "latency_ms": (I, None, True), "created_at": (DT, None, False),
+        "call_log": (J, None, True)},
     "session_summaries": {
         "id": (B, None, False), "user_id": (S, 128, False), "session_id": (S, 64, False), "title": (S, 200, True),
         "request_id": (S, 64, True), "summary_text": (T, None, True), "key_metrics_json": (J, None, True),

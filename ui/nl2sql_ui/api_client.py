@@ -91,6 +91,21 @@ class ApiClient:
         return self._send(method, path, **kw).json()
 
     # ------------------------------------------------------------------ reads
+    def probe_connections(self) -> dict[str, bool]:
+        """Public liveness/readiness (no admin key). ``api`` = ``/health``; ``mcp`` = ``/ready``
+        (API is up and can reach the MCP ontology index)."""
+        api_ok = False
+        mcp_ok = False
+        try:
+            api_ok = self.http.get("/health").status_code == 200
+        except httpx.HTTPError:
+            api_ok = False
+        try:
+            mcp_ok = self.http.get("/ready").status_code == 200
+        except httpx.HTTPError:
+            mcp_ok = False
+        return {"api": api_ok, "mcp": mcp_ok}
+
     def me(self) -> dict[str, Any]:
         return self._json("GET", "/v1/me")
 
@@ -109,8 +124,27 @@ class ApiClient:
     def context(self, session_id: str) -> dict[str, Any]:
         return self._json("GET", f"/v1/sessions/{session_id}/context")
 
-    def result(self, session_id: str, request_id: str, limit: int = 500) -> dict[str, Any]:
-        return self._json("GET", f"/v1/sessions/{session_id}/results/{request_id}", params={"limit": limit})
+    def turn(self, session_id: str, request_id: str) -> dict[str, Any]:
+        """Persisted turn audit + underlying LLM/MCP call log."""
+        return self._json("GET", f"/v1/sessions/{session_id}/turns/{request_id}")
+
+    def result(self, session_id: str, request_id: str, limit: int = 500,
+               page: int | None = None, page_size: int | None = None) -> dict[str, Any]:
+        params: dict[str, Any] = {"limit": limit}
+        if page is not None:
+            params["page"] = page
+        if page_size is not None:
+            params["page_size"] = page_size
+        return self._json("GET", f"/v1/sessions/{session_id}/results/{request_id}", params=params)
+
+    def result_download(self, session_id: str, request_id: str, fmt: str = "csv") -> Download:
+        r = self._send("GET", f"/v1/sessions/{session_id}/results/{request_id}/download",
+                       params={"format": fmt})
+        name = f"{request_id}.{fmt}"
+        disposition = r.headers.get("content-disposition", "")
+        if "filename=" in disposition:
+            name = disposition.split("filename=", 1)[1].split(";")[0].strip().strip('"')
+        return Download(r.content, name, r.headers.get("content-type", "application/octet-stream"))
 
     def download(self, file_id: str) -> Download:
         r = self._send("GET", f"/v1/exports/{file_id}")

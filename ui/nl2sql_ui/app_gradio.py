@@ -1,5 +1,5 @@
 """The Gradio app (plan_ui.md §4 – §6): history sidebar, chat with progress steps and clarification buttons,
-details tabs (Results / SQL / Grounding trace / Downloads), exports, feedback, End session, New chat and the
+details tabs (Results / SQL / Grounding trace / API calls / Downloads), exports, feedback, End session, New chat and the
 context meter. It talks only to the REST API (``api_client``); downloads come through the API's owner-checked
 ``/v1/exports/{file_id}`` route into a private temp folder, never through ``allowed_paths``.
 
@@ -46,12 +46,14 @@ def download_name(f: dict[str, Any], header_name: str) -> str:
 def new_state() -> dict[str, Any]:
     return {"session_id": None, "pending": None, "chat": [], "turns": {}, "environment": None, "user": None,
             "compactions": 0, "context": None, "details": empty_details(), "downloads": [], "history": [],
-            "query": "", "selected": None, "card": "_Select a session to see its summary._", "as_of": None}
+            "query": "", "selected": None, "card": "_Select a session to see its summary._", "as_of": None,
+            "api_ok": None, "mcp_ok": None}
 
 
 def empty_details() -> dict[str, Any]:
     return {"headers": [], "rows": [], "note": "", "sql": "", "trace": "_Ask a question to see what the answer is "
-                                                                        "based on._"}
+                                                                        "based on._",
+            "calls": "_Ask a question to see the underlying API calls._"}
 
 
 class UiProblem(Exception):
@@ -106,12 +108,14 @@ class UiController:
             sub.append(f"session {state['session_id'][:8]}")
         if state.get("as_of"):
             sub.append(f"as of {state['as_of']}")
+        status = fmt.status_pills(api_ok=state.get("api_ok"), mcp_ok=state.get("mcp_ok"))
         header = (f"## {self.s.UI_TITLE} <span class='env-badge'>{env}</span>\n"
-                  f"{' · '.join(sub) if sub else 'Ask a question about the Gold layer.'}")
+                  f"{' · '.join(sub) if sub else 'Ask a question about the Gold layer.'}\n"
+                  f"{status}")
         return (
             copy.deepcopy(state["chat"]), state, gr.update(value="") if clear_input else gr.update(), *buttons,
             gr.update(value={"headers": d["headers"], "data": d["rows"]} if d["headers"] else None),
-            d["note"], d["sql"], d["trace"], list(state["downloads"]) or None,
+            d["note"], d["sql"], d["trace"], d.get("calls") or "", list(state["downloads"]) or None,
             fmt.context_meter(state.get("context")),
             gr.update(choices=state["history"], value=state.get("selected")), state["card"], header,
         )
@@ -133,6 +137,13 @@ class UiController:
         state["compactions"] = ctx.get("compaction_count", 0)
         state["context"] = ctx
 
+    def _refresh_status(self, client: ApiClient, state: dict[str, Any]) -> None:
+        try:
+            probe = client.probe_connections()
+            state["api_ok"], state["mcp_ok"] = bool(probe.get("api")), bool(probe.get("mcp"))
+        except Exception:  # noqa: BLE001 - status chips stay red / unknown
+            state["api_ok"], state["mcp_ok"] = False, False
+
     def _download(self, client: ApiClient, files: list[dict[str, Any]], state: dict[str, Any]) -> None:
         for f in files:
             got = client.download(f["file_id"])
@@ -142,31 +153,57 @@ class UiController:
             path.write_bytes(got.content)
             state["downloads"].append(str(path))
 
+    def _apply_calls(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any]) -> None:
+        """Fill the API calls tab from the SSE event, falling back to the persisted turn log."""
+        calls = list(data.get("calls") or [])
+        latency_ms = None
+        if data.get("request_id") and state.get("session_id"):
+            try:
+                turn = client.turn(state["session_id"], data["request_id"])
+                if not calls:
+                    calls = list(turn.get("calls") or [])
+                latency_ms = turn.get("latency_ms")
+            except ApiError:
+                pass
+        state.setdefault("details", empty_details())["calls"] = fmt.calls_markdown(calls, latency_ms=latency_ms)
+
     def _details(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any]) -> None:
-        trace = data.get("trace") or {}
+        from nl2sql_ui.renderers import details_from_blocks, envelope_from_event
+
+        payload = envelope_from_event("answer", data) or {}
+        trace = data.get("trace") or payload.get("grounding_trace") or {}
         d = empty_details()
         d["trace"] = fmt.trace_markdown(trace, state.get("environment") or "local")
         d["sql"] = trace.get("sql") or ""
-        if data.get("status") == "answered" and trace.get("row_count") is not None:
+        preview = details_from_blocks(payload.get("blocks"))
+        if preview.get("headers") is not None:
+            d.update(headers=preview["headers"], rows=preview["rows"] or [], note=preview.get("note") or "")
+        if data.get("status") == "answered" and (trace.get("row_count") is not None or preview.get("headers")):
             try:
                 res = client.result(state["session_id"], data["request_id"], limit=self.s.UI_MAX_TABLE_ROWS)
             except ApiError:
                 res = None
             if res is not None:
-                d.update(headers=res["columns"], rows=res["rows"], note=fmt.results_note(res),
-                         sql=res.get("sql") or d["sql"])
+                d.update(headers=res.get("columns") or d["headers"], rows=res.get("rows") or d["rows"],
+                         note=fmt.results_note(res), sql=res.get("sql") or d["sql"])
                 state["as_of"] = res.get("data_through") or res.get("as_of") or state.get("as_of")
+        if payload.get("as_of"):
+            state["as_of"] = payload["as_of"] or state.get("as_of")
         state["details"] = d
+        self._apply_calls(client, state, data)
 
     # ------------------------------------------------------------------ events
     def load(self, state: dict[str, Any] | None, request: Any = None) -> tuple:
         state = state or new_state()
         try:
             client = self.client(request)
+            self._refresh_status(client, state)
             me = client.me()
             state["environment"], state["user"] = me["environment"], me["user_id"]
             self._refresh_history(client, state)
         except Exception as exc:  # noqa: BLE001 - shown to the user
+            if state.get("api_ok") is None:
+                state["api_ok"], state["mcp_ok"] = False, False
             state["chat"].append(fmt.error_message(self.problem(exc)))
         return self.render(state)
 
@@ -202,9 +239,12 @@ class UiController:
                     if event == "answer":
                         self._details(client, state, data)
                         self._download(client, data.get("files") or [], state)
+                    else:
+                        self._apply_calls(client, state, data)
                     yield self.render(state)
             self._refresh_context(client, state)
             self._refresh_history(client, state)
+            self._refresh_status(client, state)
         except Exception as exc:  # noqa: BLE001
             if state["chat"][progress_at].get("metadata", {}).get("status") == "pending":
                 state["chat"][progress_at] = fmt.progress_message(labels, done=True)
@@ -221,7 +261,8 @@ class UiController:
         yield from self.send(str(options[index]), state, request)
 
     def new_chat(self, state: dict[str, Any], request: Any = None) -> tuple:
-        keep = {k: state.get(k) for k in ("environment", "user", "query", "history", "selected", "card")}
+        keep = {k: state.get(k) for k in ("environment", "user", "query", "history", "selected", "card",
+                                          "api_ok", "mcp_ok")}
         state = {**new_state(), **keep}
         try:
             client = self.client(request)
@@ -229,6 +270,7 @@ class UiController:
             state["session_id"] = client.create_session()["session_id"]
             self._refresh_context(client, state)
             self._refresh_history(client, state)
+            self._refresh_status(client, state)
         except Exception as exc:  # noqa: BLE001
             state["chat"].append(fmt.error_message(self.problem(exc)))
         return self.render(state, clear_input=True)
@@ -359,10 +401,12 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
                 sql = gr.Code(language="sql", interactive=False, label="T-SQL")
             with gr.Tab("Grounding trace"):
                 trace = gr.Markdown()
+            with gr.Tab("API calls"):
+                calls = gr.Markdown()
             with gr.Tab("Downloads"):
                 downloads = gr.File(file_count="multiple", interactive=False, label="Exported files")
 
-        outputs = [chatbot, state, msg, *option_buttons, results, results_note, sql, trace, downloads, meter,
+        outputs = [chatbot, state, msg, *option_buttons, results, results_note, sql, trace, calls, downloads, meter,
                    history, card, header]
 
         def load(st, request: gr.Request):

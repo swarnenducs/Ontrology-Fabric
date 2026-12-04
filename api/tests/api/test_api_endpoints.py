@@ -113,6 +113,8 @@ def test_api03_answer_stream(api: ApiKit) -> None:
     answer = dict(events)["answer"]
     assert answer["request_id"] == "req-1" and answer["status"] == "answered" and "products" in answer["answer"]
     assert answer["trace"]["objects"]
+    assert answer["payload_version"] == "1.0" and answer["blocks"] and answer["payload"]["blocks"]
+    assert any(b.get("type") in ("text", "table", "list", "record", "scalar") for b in answer["blocks"])
     assert dict(events)["done"] == {"request_id": "req-1", "status": "answered",
                                     "context_tokens": dict(events)["done"]["context_tokens"]}
     assert dict(events)["done"]["context_tokens"] > 0  # the first turn's question and answer count already
@@ -136,8 +138,10 @@ def test_api03_clarification_and_not_documented_and_error(make) -> None:
     api.kit.mcp.script("resolve_ontology", McpError("The data service is not reachable right now."))
     events = api.send(sid2, Q1)
     assert_turn_shape(events)
-    assert dict(events)["error"] == {"code": "failed", "message": "The data service is not reachable right now.",
-                                     "request_id": dict(events)["done"]["request_id"]}
+    err = dict(events)["error"]
+    assert err["code"] == "failed" and err["message"] == "The data service is not reachable right now."
+    assert err["request_id"] == dict(events)["done"]["request_id"]
+    assert err["payload"]["payload_version"] == "1.0" and err["payload"]["blocks"][0]["type"] == "notice"
 
 
 def test_api03_crash_inside_the_turn_is_a_generic_error_event(api: ApiKit, monkeypatch) -> None:
@@ -149,8 +153,10 @@ def test_api03_crash_inside_the_turn_is_a_generic_error_event(api: ApiKit, monke
     monkeypatch.setattr(api.kit.services.workflow, "run_turn", boom)
     events = api.send(sid, Q1, request_id="r-crash")
     assert names(events) == ["error", "done"]
-    assert dict(events)["error"] == {"code": "internal_error", "message": "Something went wrong on our side.",
-                                     "request_id": "r-crash"}
+    assert dict(events)["error"]["code"] == "internal_error"
+    assert dict(events)["error"]["message"] == "Something went wrong on our side."
+    assert dict(events)["error"]["request_id"] == "r-crash"
+    assert "payload" not in dict(events)["error"]  # crash path has no typed envelope
     monkeypatch.undo()
     assert api.ask(sid, Q1)["status"] == "answered"  # the session lock was released
 
@@ -190,8 +196,11 @@ def test_get_messages_after_turns(api: ApiKit) -> None:
     api.ask(sid, "And list them again")
     body = api.client.get(f"/v1/sessions/{sid}/messages", headers=api.user()).json()
     assert [m["role"] for m in body["messages"]] == ["user", "assistant"] * 2
-    assert body["messages"][0] == {"id": f"{first['request_id']}:q", "role": "user", "text": Q1,
-                                   "request_id": first["request_id"]}
+    assert body["messages"][0]["id"] == f"{first['request_id']}:q"
+    assert body["messages"][0]["role"] == "user" and body["messages"][0]["text"] == Q1
+    assert body["messages"][0]["request_id"] == first["request_id"]
+    assert body["messages"][1].get("payload", {}).get("payload_version") == "1.0"
+    assert body["messages"][1]["payload"]["blocks"]
     assert body["pending"] is None and body["running_summary"] is None
 
 
@@ -247,6 +256,11 @@ def test_results_of_an_answer(api: ApiKit) -> None:
     assert body["sql"] and body["data_mode"] == "local_mirror" and body["as_of"]
     full = api.client.get(f"/v1/sessions/{sid}/results/{rid}", headers=api.user()).json()
     assert full["shown"] == 3
+    assert full["column_meta"] and full["download_urls"]["csv"].endswith("/download?format=csv")
+    csv = api.client.get(f"/v1/sessions/{sid}/results/{rid}/download", params={"format": "csv"}, headers=api.user())
+    assert csv.status_code == 200 and b"AGREEMENT_PROD_NUM" in csv.content
+    xlsx = api.client.get(f"/v1/sessions/{sid}/results/{rid}/download", params={"format": "xlsx"}, headers=api.user())
+    assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
     assert_error(api.client.get(f"/v1/sessions/{sid}/results/nope", headers=api.user()), 404, "not_found")
     assert_error(api.client.get(f"/v1/sessions/{sid}/results/{rid}", headers=api.user("user_b")), 404, "not_found")
     assert_error(api.client.get(f"/v1/sessions/{sid}/results/{rid}", params={"limit": 0}, headers=api.user()), 422,
@@ -474,7 +488,11 @@ def test_api10_openapi_lists_every_planned_route() -> None:
     paths = {(m.upper(), p) for p, ops in current_spec()["paths"].items() for m in ops}
     planned = {
         ("GET", "/v1/me"), ("POST", "/v1/sessions"), ("GET", "/v1/sessions"), ("GET", "/v1/sessions/{session_id}"),
-        ("GET", "/v1/sessions/{session_id}/messages"), ("GET", "/v1/sessions/{session_id}/results/{request_id}"), ("POST", "/v1/sessions/{session_id}/messages"),
+        ("GET", "/v1/sessions/{session_id}/messages"),
+        ("GET", "/v1/sessions/{session_id}/turns/{request_id}"),
+        ("GET", "/v1/sessions/{session_id}/results/{request_id}"),
+        ("GET", "/v1/sessions/{session_id}/results/{request_id}/download"),
+        ("POST", "/v1/sessions/{session_id}/messages"),
         ("POST", "/v1/sessions/{session_id}/resume"), ("GET", "/v1/sessions/{session_id}/context"),
         ("POST", "/v1/sessions/{session_id}/end"), ("POST", "/v1/sessions/{session_id}/exports"),
         ("GET", "/v1/exports/{file_id}"), ("POST", "/v1/sessions/{session_id}/feedback"),

@@ -10,6 +10,7 @@ ontology, golden Q13), and every branch ends in ``log_turn`` so exports and sess
 """
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Callable
@@ -25,6 +26,34 @@ from nl2sql_api.graph.nodes import Deps, Nodes
 from nl2sql_api.graph.state import GraphState
 
 
+def _sync_call_log(nd: Nodes, fn):
+    """After each node, copy the per-turn call bag onto state so SSE / log_turn see the full list.
+
+    Preserve the original signature so LangGraph still injects ``RunnableConfig`` when the node
+    declares it (a shared ``config: Any = None`` wrapper would leave config unset).
+    """
+    from langchain_core.runnables import RunnableConfig
+
+    takes_config = "config" in inspect.signature(fn).parameters
+
+    def _attach(state: GraphState, out: Any) -> Any:
+        if isinstance(out, dict):
+            rid = out.get("request_id") or state.get("request_id")
+            calls = nd.turn_calls(rid) or list(out.get("call_log") or state.get("call_log") or [])
+            return {**out, "call_log": calls}
+        return out
+
+    if takes_config:
+        def wrapped(state: GraphState, config: RunnableConfig) -> Any:
+            return _attach(state, fn(state, config))
+        return wrapped
+
+    def wrapped_state_only(state: GraphState) -> Any:
+        return _attach(state, fn(state))
+
+    return wrapped_state_only
+
+
 def build_graph(deps: Deps) -> StateGraph:
     nd = Nodes(deps)
     max_attempts = deps.settings.SQL_MAX_ATTEMPTS
@@ -33,7 +62,8 @@ def build_graph(deps: Deps) -> StateGraph:
                  "validate_sql", "correct_sql", "execute_sql", "format_answer", "collect_params", "execute_procedure",
                  "describe_object", "respond_not_documented", "respond_failure", "plan_document", "call_ppt_mcp",
                  "call_pdf_mcp", "summarize_session", "save_summary", "log_turn"):
-        g.add_node(name, getattr(nd, name))
+        g.add_node(name, _sync_call_log(nd, getattr(nd, name)))
+    g._nl2sql_nodes = nd  # type: ignore[attr-defined]  # for TurnOutcome.calls after interrupt
 
     g.add_edge(START, "manage_context")
     g.add_edge("manage_context", "intent_router")
@@ -75,13 +105,17 @@ class TurnOutcome:
     question: dict[str, Any] | None = None  # the pending clarification / parameter question
     trace: dict[str, Any] | None = None
     files: list[dict[str, Any]] = field(default_factory=list)
+    payload: dict[str, Any] | None = None  # typed blocks envelope (§5.6)
     context_tokens: int | None = None
+    calls: list[dict[str, Any]] = field(default_factory=list)  # underlying LLM/MCP calls this turn
 
 
 class Workflow:
     def __init__(self, deps: Deps, checkpointer: BaseCheckpointSaver) -> None:
         self.deps = deps
-        self.graph = build_graph(deps).compile(checkpointer=checkpointer)
+        built = build_graph(deps)
+        self.nodes: Nodes = getattr(built, "_nl2sql_nodes")
+        self.graph = built.compile(checkpointer=checkpointer)
 
     @staticmethod
     def config(session_id: str, user_id: str) -> dict[str, Any]:
@@ -122,12 +156,23 @@ class Workflow:
         snap = self.graph.get_state(config)
         state = snap.values
         if snap.interrupts:
-            return TurnOutcome(request_id=state["request_id"], status="needs_input", answer=None,
-                               question=snap.interrupts[0].value, context_tokens=self.window_tokens(state))
-        files = [f for f in state.get("files", []) if f.get("turn") == state["request_id"]]
-        return TurnOutcome(request_id=state["request_id"], status=state.get("status") or "failed",
+            from nl2sql_api.graph.answer_payload import clarification_block, make_payload, payload_status_for
+            q = snap.interrupts[0].value or {}
+            payload = make_payload(
+                status=payload_status_for("needs_input"), request_id=state["request_id"],
+                blocks=[clarification_block(q.get("question") or "Could you clarify?", q.get("options") or [],
+                                            kind=q.get("kind"), allow_free_text=True)])
+            rid = state["request_id"]
+            calls = list(state.get("call_log") or self.nodes.turn_calls(rid))
+            return TurnOutcome(request_id=rid, status="needs_input", answer=None,
+                               question=q, payload=payload, context_tokens=self.window_tokens(state), calls=calls)
+        rid = state["request_id"]
+        files = [f for f in state.get("files", []) if f.get("turn") == rid]
+        calls = list(state.get("call_log") or self.nodes.turn_calls(rid))
+        return TurnOutcome(request_id=rid, status=state.get("status") or "failed",
                            answer=state.get("answer"), trace=state.get("grounding_trace"), files=files,
-                           context_tokens=self.window_tokens(state))
+                           payload=state.get("answer_payload"), context_tokens=self.window_tokens(state),
+                           calls=calls)
 
 
 def workflow_from_settings(settings: Settings, *, llm=None, mcp=None, summaries=None) -> Workflow:

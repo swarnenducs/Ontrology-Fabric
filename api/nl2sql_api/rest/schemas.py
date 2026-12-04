@@ -96,11 +96,26 @@ class SessionDetail(SessionOut):
     last_snapshot_at: datetime | None
 
 
+class AnswerPayload(_Out):
+    """Typed chat envelope (§5.6). UI clients render ``blocks`` in order; they never reformat ``d``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    payload_version: Literal["1.0"] = "1.0"
+    status: Literal["answer", "clarification", "not_documented", "error", "unavailable"]
+    request_id: str
+    as_of: str | None = None
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    grounding_trace: dict[str, Any] | None = None
+    files: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class MessageOut(_Out):
     id: str | None
     role: Literal["user", "assistant"]
     text: str
     request_id: str | None
+    payload: AnswerPayload | None = None  # Resume: same envelope as the live SSE turn
 
 
 class PendingQuestion(_Out):
@@ -170,15 +185,32 @@ class ExportOut(_Out):
     files: list[FileOut]
 
 
+class ColumnMeta(_Out):
+    key: str
+    label: str
+    value_type: Literal["integer", "decimal", "float", "string", "date", "boolean"] = "string"
+    semantic_type: str = "text"
+    unit: str | None = None
+    currency: str | None = None
+    precision: int | None = None
+    scale: str | int | None = None
+    code_meaning: str | None = None
+
+
 class ResultOut(_Out):
     """The stored rows of one answer (the full result is capped by the MCP server; ``shown`` <= ``limit``)."""
 
     request_id: str
     columns: list[str]
+    column_meta: list[ColumnMeta] = Field(default_factory=list)
     rows: list[list[Any]]
     row_count: int
     truncated: bool  # the query hit the server's row cap
     shown: int
+    page: int = 1
+    page_size: int | None = None
+    next_page_url: str | None = None
+    download_urls: dict[str, str] | None = None
     sql: str | None
     as_of: str | None
     data_through: str | None
@@ -197,6 +229,29 @@ class FeedbackOut(_Out):
     comment: str | None
 
 
+class CallLogEntry(_Out):
+    """One underlying LLM or MCP call for a turn (no prompt/result bodies)."""
+
+    seq: int
+    kind: Literal["llm", "mcp"]
+    name: str
+    duration_ms: int
+    status: Literal["ok", "error"] = "ok"
+    error: str | None = None
+
+
+class TurnOut(_Out):
+    """One logged turn with its underlying call inventory (GET /turns/{request_id})."""
+
+    request_id: str
+    question: str
+    answer: str | None = None
+    intent: str | None = None
+    status: str | None = None
+    latency_ms: int | None = None
+    calls: list[CallLogEntry] = Field(default_factory=list)
+
+
 # ------------------------------------------------------------------------------------ SSE events
 class ProgressEvent(_Out):
     step: str
@@ -206,25 +261,37 @@ class ProgressEvent(_Out):
 class ClarificationEvent(_Out):
     request_id: str
     question: PendingQuestion
+    payload: AnswerPayload | None = None
+    calls: list[CallLogEntry] = Field(default_factory=list)
 
 
 class AnswerEvent(_Out):
     request_id: str
     status: Literal["answered", "exported", "summarized"]
     answer: str | None
+    # Typed envelope (preferred). ``answer`` / ``trace`` / ``files`` stay for older clients.
+    payload_version: Literal["1.0"] | None = None
+    blocks: list[dict[str, Any]] | None = None
+    as_of: str | None = None
+    payload: AnswerPayload | None = None
     trace: dict[str, Any] | None = None
     files: list[FileOut] = Field(default_factory=list)
+    calls: list[CallLogEntry] = Field(default_factory=list)
 
 
 class NotDocumentedEvent(_Out):
     request_id: str
     message: str | None
+    payload: AnswerPayload | None = None
+    calls: list[CallLogEntry] = Field(default_factory=list)
 
 
 class ErrorEvent(_Out):
     code: str
     message: str
     request_id: str | None
+    payload: AnswerPayload | None = None
+    calls: list[CallLogEntry] = Field(default_factory=list)
 
 
 class DoneEvent(_Out):
