@@ -62,8 +62,9 @@ def run(kit: Kit, question: str, *replies: str) -> tuple[Any, list[str]]:
 
 def test_data_query_happy_path(kit: Kit) -> None:
     state, path = run(kit, Q1)
-    assert path == ["__start__", "manage_context", "intent_router", "ground_question", "plan_strategy", "generate_sql",
-                    "validate_sql", "execute_sql", "format_answer", "log_turn", "__end__"]
+    assert path == ["__start__", "manage_context", "build_turn_context", "intent_router", "ground_question",
+                    "plan_strategy", "generate_sql", "validate_sql", "execute_sql", "format_answer", "log_turn",
+                    "__end__"]
     assert state["status"] == "answered" and state["answer"] == "3 products are priced."
     trace = state["grounding_trace"]
     assert trace["objects"] == ["dbo.fact_agreement_item"] and trace["as_of"] == "2026-10-19"
@@ -103,7 +104,7 @@ def test_too_many_clarifications_end_the_turn(kit: Kit) -> None:
 def test_mcp_not_documented(kit: Kit) -> None:
     kit.mcp.script("resolve_ontology", resolve_ok(status="not_documented", not_documented=["churn rate"]))
     state, path = run(kit, "What is the churn rate?")
-    assert path[3:] == ["ground_question", "respond_not_documented", "log_turn", "__end__"]
+    assert path[4:] == ["ground_question", "respond_not_documented", "log_turn", "__end__"]
     assert state["status"] == "not_documented" and state["answer"].startswith("NOT_DOCUMENTED")
     (row,) = kit.rows(OntologyBacklog)
     assert row.requested_concept == "churn rate" and "churn" in row.reason
@@ -195,7 +196,7 @@ def test_procedure_asks_for_missing_parameters_then_runs(kit: Kit) -> None:
                     "missing": ["DISCOUNT_PCT"], "clarifying_question": "Which discount percentage?"})
     kit.mcp.script("execute_documented_procedure", procedure("ok"))
     state, path = run(kit, PROC_Q, "2.5")
-    assert path[3:8] == ["ground_question", "collect_params", "clarify", "collect_params", "execute_procedure"]
+    assert path[4:9] == ["ground_question", "collect_params", "clarify", "collect_params", "execute_procedure"]
     assert state["status"] == "answered" and state["grounding_trace"]["objects"] == ["dbo.usp_CPQ_DiscountComparison"]
     assert kit.mcp.calls_to("execute_documented_procedure")[0]["params"] == {"AGREEMENT_NUM": "0000012345",
                                                                             "DISCOUNT_PCT": "2.5"}
@@ -223,6 +224,28 @@ def test_procedure_without_documented_signature_is_never_called(kit: Kit) -> Non
     state, path = run(kit, PROC_Q)
     assert path[-4:] == ["collect_params", "respond_not_documented", "log_turn", "__end__"]
     assert kit.mcp.calls_to("execute_documented_procedure") == [] and kit.llm.calls_for("PROCEDURE_PARAM_PROMPT") == []
+    assert "Ontology gap" in state["answer"] or "executable=false" in state["answer"]
+
+
+def test_ontology_gap_show_includes_details_block(local_settings) -> None:
+    show_kit = make_kit(local_settings.model_copy(update={"ONTOLOGY_GAP_SHOW": True}))
+    try:
+        ctx = {**resolve_ok()["context"]}
+        ctx["procedures"] = [{**ctx["procedures"][0], "executable": False, "parameters": [],
+                              "procedure": "dbo.usp_agreement_rebate_admin_fee",
+                              "purpose": "Agreement rebate and admin-fee percentages."}]
+        show_kit.mcp.script("resolve_ontology", resolve_ok(context=ctx))
+        show_kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "procedure_call", "confidence": 0.95})
+        state, _ = run(show_kit, "What are the rebate and admin fee on agreement 0000012345?")
+        assert state["status"] == "not_documented"
+        blocks = (state.get("answer_payload") or {}).get("blocks") or []
+        assert any(b.get("type") == "text" and "Ontology gap details" in (b.get("markdown") or "") for b in blocks)
+        assert any("usp_agreement_rebate_admin_fee" in (b.get("markdown") or b.get("message") or "")
+                   for b in blocks)
+        assert "executable=false" in state["answer"]
+    finally:
+        cp.close_checkpointers()
+        ce.dispose_engines()
 
 
 def test_procedure_parameter_prompt_failure(kit: Kit) -> None:
@@ -234,7 +257,7 @@ def test_procedure_parameter_prompt_failure(kit: Kit) -> None:
 def test_procedure_strategy_from_a_data_question(kit: Kit) -> None:
     kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "data_query"})
     _, path = run(kit, PROC_Q)
-    assert path[3:5] == ["ground_question", "collect_params"]
+    assert path[4:6] == ["ground_question", "collect_params"]
 
 
 # ---------------------------------------------------------------------- describe_object
@@ -243,7 +266,7 @@ def test_procedure_strategy_from_a_data_question(kit: Kit) -> None:
 def test_describe_object_answers_from_the_ontology(kit: Kit) -> None:
     kit.mcp.script("describe_object", describe_ok("ZBGP"))
     state, path = run(kit, "What does ZBGP mean?")
-    assert path[2:] == ["intent_router", "describe_object", "log_turn", "__end__"]
+    assert path[3:] == ["intent_router", "describe_object", "log_turn", "__end__"]
     assert "Membership" in state["answer"] and kit.mcp.calls_to("describe_object")[0]["name"] == "ZBGP"
     assert kit.llm.calls_for("SQL_GENERATION_PROMPT") == []
 
@@ -320,7 +343,7 @@ def test_report_plan_with_unknown_result_is_refused(kit: Kit) -> None:
 def test_end_session_writes_the_summary(kit: Kit) -> None:
     run(kit, Q1)
     state, path = run(kit, "end session")
-    assert path[2:] == ["intent_router", "summarize_session", "save_summary", "log_turn", "__end__"]
+    assert path[3:] == ["intent_router", "summarize_session", "save_summary", "log_turn", "__end__"]
     (summary,) = kit.rows(SessionSummary)
     assert summary.status == "done" and summary.summary_text == state["answer"] and summary.trigger == "end"
     assert summary.covered_through_request_id == kit.rows(ChatSessionLog)[0].request_id
@@ -337,6 +360,138 @@ def test_end_session_summary_failure_is_marked(kit: Kit) -> None:
 def test_end_of_empty_session(kit: Kit) -> None:
     state, _ = run(kit, "end session")
     assert "nothing to summarize" in state["answer"] and kit.count(SessionSummary) == 0
+
+
+# ---------------------------------------------------------------------- conversation follow-ups
+
+
+def test_explain_previous_uses_stored_turn_not_ontology(kit: Kit) -> None:
+    """FU-01 / FU-03: observed-style meta question explains the prior answer with 0 ontology calls."""
+    run(kit, Q1)
+    before_resolve = len(kit.mcp.calls_to("resolve_ontology"))
+    before_describe = len(kit.mcp.calls_to("describe_object"))
+    before_backlog = kit.count(OntologyBacklog)
+    state, path = run(kit, "can you explain me how you achive the last response")
+    assert "resolve_target_turn" in path and "explain_turn" in path
+    assert "ground_question" not in path
+    assert state["status"] == "answered"
+    assert "agreement" in state["answer"].lower() or "object" in state["answer"].lower() or "Explaining" in state["answer"]
+    assert len(kit.mcp.calls_to("resolve_ontology")) == before_resolve
+    assert len(kit.mcp.calls_to("describe_object")) == before_describe
+    assert kit.count(OntologyBacklog) == before_backlog
+
+
+def test_explain_the_data_skips_intervening_not_documented(kit: Kit) -> None:
+    """After a bad describe_object turn, 'explaine the data' still targets the data result."""
+    run(kit, Q1)
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "describe_object", "confidence": 0.95})
+    run(kit, "what does ZBPR mean?")
+    before_resolve = len(kit.mcp.calls_to("resolve_ontology"))
+    state, path = run(kit, "can you explaine the data")
+    assert "explain_turn" in path and "ground_question" not in path
+    assert state["status"] == "answered"
+    assert "not documented" not in state["answer"].lower()
+    assert "agreement" in state["answer"].lower() or "Explaining" in state["answer"]
+    assert "Row count" in state["answer"] or "Objects used" in state["answer"]
+    assert len(kit.mcp.calls_to("resolve_ontology")) == before_resolve
+    assert (state.get("answer_payload") or {}).get("as_of") or (state.get("grounding_trace") or {}).get("result_ref")
+
+
+def test_help_answer_skips_ontology_and_backlog(kit: Kit) -> None:
+    before_backlog = kit.count(OntologyBacklog)
+    state, path = run(kit, "what can you do?")
+    assert "help_answer" in path and "ground_question" not in path
+    assert state["status"] == "answered" and "Gold Layer" in state["answer"]
+    assert kit.count(OntologyBacklog) == before_backlog
+    assert kit.mcp.calls_to("resolve_ontology") == []
+
+
+def test_result_followup_row_count_from_stored_result(kit: Kit) -> None:
+    run(kit, Q1)
+    before_sql = len(kit.mcp.calls_to("execute_readonly_sql"))
+    state, path = run(kit, "how many rows in that table?")
+    assert "result_followup" in path and state["status"] == "answered"
+    assert "row" in state["answer"].lower()
+    assert len(kit.mcp.calls_to("execute_readonly_sql")) == before_sql
+
+
+def test_result_followup_escalates_when_new_metric_missing_from_columns(kit: Kit) -> None:
+    """Price-impact table cannot answer rebate → hand off to a new data_query / SQL path."""
+    run(kit, Q1)
+    before_sql = len(kit.mcp.calls_to("execute_readonly_sql"))
+    # Force result_followup even though fast-path now skips rebate (covers LLM mis-route).
+    kit.llm.script("INTENT_ROUTER_PROMPT",
+                   {"intent": "result_followup", "target_ref": "T-1", "confidence": 0.95})
+    state, path = run(kit, "any rebate given in this agreement 0000012345")
+    assert "result_followup" in path and "ground_question" in path
+    assert state["status"] == "answered"
+    assert "From your previous result" not in (state.get("answer") or "")
+    assert len(kit.mcp.calls_to("execute_readonly_sql")) > before_sql
+
+
+def test_result_followup_top_n_returns_n_rows(kit: Kit) -> None:
+    run(kit, Q1)
+    state, path = run(kit, "give me top 5 Product Description")
+    assert "result_followup" in path and state["status"] == "answered"
+    assert "top **3**" in state["answer"] or "top **5**" in state["answer"]
+    # Fake MCP has 3 product rows — ask for 5, get all 3 ranked.
+    assert state["answer"].count("\n1. ") + state["answer"].count("\n2. ") >= 1
+    assert "1." in state["answer"] and "2." in state["answer"] and "3." in state["answer"]
+    assert "AGREEMENT_PROD_NUM" in state["answer"] or "PROD" in state["answer"].upper()
+
+
+def test_result_followup_order_most_logs_gap_when_not_extractable(kit: Kit) -> None:
+    """Prior customer list has no order metric → explain extract failure + OntologyBacklog."""
+    import json
+
+    run(kit, Q1)
+    (log,) = kit.rows(ChatSessionLog)
+    path = kit.settings.resolve(kit.settings.RESULTS_DIR) / SESSION / f"{log.request_id}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["columns"] = ["CUSTOMER_NUM", "CUSTOMER_NAME1", "CUSTOMER_NAME2"]
+    data["rows"] = [["0000100002", "Johnson Clinic", None], ["0000100012", "Wagner Clinic", None]]
+    data["row_count"] = 2
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before_backlog = kit.count(OntologyBacklog)
+    state, node_path = run(kit, "which customer order most")
+    assert "result_followup" in node_path and "respond_not_documented" in node_path
+    assert state["status"] == "not_documented"
+    assert "Cannot extract" in state["answer"]
+    assert "Ontology gap" in state["answer"]
+    assert kit.count(OntologyBacklog) == before_backlog + 2
+    # Default ONTOLOGY_GAP_SHOW=true → notice + Ontology gap details text block.
+    blocks = (state.get("answer_payload") or {}).get("blocks") or []
+    assert any(b.get("type") == "notice" for b in blocks)
+    assert any(b.get("type") == "text" and "Ontology gap details" in (b.get("markdown") or "") for b in blocks)
+
+
+def test_refine_previous_rewrites_into_data_path(kit: Kit) -> None:
+    run(kit, Q1)
+    state, path = run(kit, "same for last quarter")
+    assert "rewrite_standalone" in path and "ground_question" in path
+    assert state["status"] == "answered"
+    assert state.get("rewritten_question") or "Additional instruction" in (state.get("question") or "")
+
+
+def test_explain_with_no_prior_turn_goes_to_log(kit: Kit) -> None:
+    state, path = run(kit, "can you explain me how you achive the last response")
+    assert path[-3:] == ["resolve_target_turn", "log_turn", "__end__"]
+    assert "no earlier answer" in state["answer"].lower()
+
+
+def test_result_followup_truncated_aggregate_requeries(kit: Kit) -> None:
+    import json
+
+    run(kit, Q1)
+    (log,) = kit.rows(ChatSessionLog)
+    assert log.result_ref
+    path = kit.settings.resolve(kit.settings.RESULTS_DIR) / SESSION / f"{log.request_id}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["truncated"] = True
+    path.write_text(json.dumps(data), encoding="utf-8")
+    state, node_path = run(kit, "what's the total in that table?")
+    assert "result_followup" in node_path and "ground_question" in node_path
+    assert state["status"] == "answered"
 
 
 # ---------------------------------------------------------------------- coverage (exit criterion)

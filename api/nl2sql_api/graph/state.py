@@ -48,6 +48,15 @@ class GraphState(TypedDict, total=False):
     export_request_ids: list[str] | None  # restrict an export to these results
     intent: str | None
     export_formats: list[str]
+    turn_context: dict[str, Any] | None  # compact prior turns for follow-up routing (from ChatSessionLog)
+    target_ref: str | None  # T-1 … from router / fast path
+    target_request_id: str | None
+    explain_focus: str | None
+    intent_confidence: float | None
+    followup_kind: str | None
+    rewritten_question: str | None
+    target_turn: dict[str, Any] | None
+    no_target: bool
     mcp_context: dict[str, Any] | None
     context_yaml: str | None
     grounding: dict[str, Any] | None
@@ -67,15 +76,19 @@ class GraphState(TypedDict, total=False):
     answer_payload: dict[str, Any] | None  # typed blocks envelope (§5.6); Resume re-renders from this
     grounding_trace: dict[str, Any] | None
     not_documented: list[str]
+    log_ontology_gap: bool  # force OntologyBacklog even on follow-up extract failures
     status: str | None  # answered | not_documented | failed | unavailable | exported | summarized
     failure: str | None  # a user-safe reason when the turn cannot be answered
     call_log: list[dict[str, Any]]  # underlying LLM/MCP calls this turn (names + timings; no bodies)
 
 
 TURN_DEFAULTS: dict[str, Any] = {
-    "intent": None, "export_formats": [], "mcp_context": None, "context_yaml": None, "grounding": None,
+    "intent": None, "export_formats": [], "turn_context": None, "target_ref": None, "target_request_id": None,
+    "explain_focus": None, "intent_confidence": None, "followup_kind": None, "rewritten_question": None,
+    "target_turn": None, "no_target": False,
+    "mcp_context": None, "context_yaml": None, "grounding": None,
     "strategy": None, "clarify": None, "clarify_rounds": 0, "procedure": None, "params": {}, "generation": None,
     "sql": None, "validation": None, "db_error": None, "attempts": 0, "issues_seen": [], "result": None,
-    "answer": None, "answer_payload": None, "grounding_trace": None, "not_documented": [], "status": None,
-    "failure": None, "call_log": [],
+    "answer": None, "answer_payload": None, "grounding_trace": None, "not_documented": [],
+    "log_ontology_gap": False, "status": None, "failure": None, "call_log": [],
 }

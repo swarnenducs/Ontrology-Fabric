@@ -61,7 +61,8 @@ class PromptRunner:
     def invoke(self, prompt_name: str, payload: Any, output_model: type | None = None) -> BaseModel:
         spec = self._spec(prompt_name)
         bound = self._bound(spec, output_model)
-        messages = spec.render(dict(payload))
+        # Messages come from the external .md pack via ChatPromptTemplate / Jinja render.
+        messages = spec.format_messages(dict(payload))
         start = time.perf_counter()
         try:
             raw = bound.invoke(messages)
@@ -75,7 +76,7 @@ class PromptRunner:
         spec = self._spec(prompt_name)
         bound = self._bound(spec, output_model)
         try:
-            raw = await bound.ainvoke(spec.render(dict(payload)))
+            raw = await bound.ainvoke(spec.format_messages(dict(payload)))
         except ValidationError as exc:
             raise StructuredOutputError(spec.name, str(exc.errors(include_url=False)[:3])) from exc
         return self._validate(spec, raw)

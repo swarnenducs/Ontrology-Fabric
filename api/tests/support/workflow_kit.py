@@ -29,16 +29,31 @@ SQL = "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM
 def intent_for(question: str) -> dict[str, Any]:
     q = question.lower()
     if "export" in q and ("ppt" in q or "powerpoint" in q):
-        return {"intent": "export_ppt", "export_formats": ["pptx", "pdf"] if "pdf" in q else ["pptx"]}
+        return {"intent": "export_ppt", "export_formats": ["pptx", "pdf"] if "pdf" in q else ["pptx"],
+                "confidence": 0.95}
     if "export" in q:
-        return {"intent": "export_pdf"}
+        return {"intent": "export_pdf", "confidence": 0.95}
     if q.startswith("end"):
-        return {"intent": "end_session"}
+        return {"intent": "end_session", "confidence": 0.95}
     if q.startswith("what does"):
-        return {"intent": "describe_object"}
+        return {"intent": "describe_object", "confidence": 0.95}
     if "discount comparison" in q:
-        return {"intent": "procedure_call"}
-    return {"intent": "data_query"}
+        return {"intent": "procedure_call", "confidence": 0.95}
+    if "what can you do" in q or "what data" in q:
+        return {"intent": "help", "confidence": 0.95}
+    if ("last response" in q or "previous answer" in q or "achive" in q or "achieve the last" in q
+            or "explaine the data" in q or "explain the data" in q or "confident" in q):
+        focus = "corrections" if "confident" in q else "all"
+        return {"intent": "explain_previous", "target_ref": "T-1", "focus": focus, "confidence": 0.95}
+    if "same for" in q or "break it down" in q:
+        return {"intent": "refine_previous", "target_ref": "T-1", "confidence": 0.95}
+    if "rebate" in q or "admin fee" in q:
+        return {"intent": "data_query", "confidence": 0.95}
+    if ("that table" in q or "this result" in q or "how many rows" in q or "howmany" in q
+            or "order most" in q or "customer order" in q or "top 5" in q or "top 3" in q):
+        return {"intent": "result_followup", "target_ref": "T-1", "confidence": 0.95}
+    # High confidence so fast-path hints do not override ordinary data questions.
+    return {"intent": "data_query", "confidence": 0.95}
 
 
 GROUNDED = {"status": "ok", "strategy": "base_tables", "objects": ["dbo.fact_agreement_item"],

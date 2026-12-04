@@ -18,15 +18,36 @@ class _Out(BaseModel):
 # --------------------------------------------------------------------------- 1. intent
 
 
-Intent = Literal["data_query", "procedure_call", "describe_object", "export_ppt", "export_pdf", "end_session"]
+Intent = Literal[
+    "data_query",
+    "procedure_call",
+    "describe_object",
+    "export_ppt",
+    "export_pdf",
+    "end_session",
+    # Limited conversation follow-ups (Plan/nextphase_followups.md) — not open-ended chat.
+    "explain_previous",
+    "result_followup",
+    "refine_previous",
+    "help",
+]
+
+ExplainFocus = Literal["all", "filters", "objects", "formula", "sql", "time_window", "corrections"]
 
 
 class IntentResult(_Out):
-    """``describe_object`` (golden Q13 "What does ZBGP mean?") is answered from the ontology without SQL."""
+    """``describe_object`` (golden Q13 "What does ZBGP mean?") is answered from the ontology without SQL.
+
+    Follow-up intents use ``target_ref`` (``T-1`` …) and optional ``focus`` / ``rewritten_question``.
+    """
 
     intent: Intent
     export_formats: list[Literal["pptx", "pdf"]] = Field(default_factory=list)
     reason: str = ""
+    target_ref: str | None = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    focus: ExplainFocus | None = None
+    rewritten_question: str | None = None
 
     @model_validator(mode="after")
     def _formats(self) -> IntentResult:

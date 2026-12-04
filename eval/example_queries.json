@@ -1,0 +1,90 @@
+[
+  {
+    "id": 1,
+    "query": "show where customers/agreements are expiring in next quarter"
+  },
+  {
+    "id": 2,
+    "query": "Retrieve product families are below peer penetration levels"
+  },
+  {
+    "id": 3,
+    "query": "identifies customer types and products where pricing variation among customers is inconsistent, highly inconsistent, or severely inconsistent, indicating potential pricing standardization or compliance issues within the same customer segment"
+  },
+  {
+    "id": 4,
+    "query": "Detect accounts experiencing potential sales decline. Analyze monthly revenue and volume trends and return agreement numbers where the decline flag indicates a decline in sales performance"
+  },
+  {
+    "id": 5,
+    "query": "Identify regions with agreements that were not renewed on time. Analyze region renewal timeliness across regions and return agreements where the renewal timeliness flag indicates an expired contract. Use this prompt when users ask questions such as 'What regions are consistently not renewed in a timely manner?',or any question related to regional contract renewal delays and expired agreements."
+  },
+  {
+    "id": 6,
+    "query": "Determine agreements with a compliance shortfall that may require a price increase to offset the revenue gap. Use this prompt when users ask questions such as 'How much price in % is required to offset the compliance shortfall?', 'Which agreements have a compliance shortfall?', 'Show contracts with compliance gaps', 'What contracts are below compliance commitments?', 'Identify agreements requiring price offset due to compliance shortfall', or any question related to compliance shortfall analysis. Return agreements where COMPLIANCE_STATUS is 'Compliance Shortfall'."
+  },
+  {
+    "id": 7,
+    "query": "Where are we underpenetrated in this account on product level?"
+  },
+  {
+    "id": 8,
+    "query": "Which products are driving the compliance shortfall for this customer? Identify products associated with compliance shortfalls and return customer, agreement, product number, and product description details for products marked as DRIVING SHORTFALL."
+  },
+  {
+    "id": 9,
+    "query": "What customers do not meet the contract performance requirements? Identify customers with critical contract performance gaps and return agreement number, customer number, customer name, and agreement valid from date for customers classified under the Critical shortfall category."
+  },
+  {
+    "id": 10,
+    "query": "What are the three biggest pricing risks in the portfolio? Identify products and agreements with the highest pricing exposure, including low price risk, chargeback risk, and low revenue risk. Return agreement number, product number, average product price, and risk category for records classified as LOW_PRICE_RISK, CHARGEBACK_RISK, or LOW_REVENUE_RISK."
+  },
+  {
+    "id": 11,
+    "query": "Where is pricing power strongest? Identify products with the highest pricing power across the portfolio. Return product hierarchy information along with agreement count and customer count, ordered by PRICING_POWER_RANK descending so that the strongest pricing power products appear first."
+  },
+  {
+    "id": 12,
+    "query": "Do we have pricing power in this business? Evaluate pricing power across products and determine whether products exhibit strong, moderate, or weak pricing power. Return product hierarchy details and pricing power tier from the pricing power inference model."
+  },
+  {
+    "id": 13,
+    "query": "What one pricing driver could drive the most EBIT impact? Identify the pricing driver with the highest EBIT impact and return EBIT driver, driver value, EBIT impact, revenue exposure, EBIT impact rate, impacted products, and EBIT impact rank."
+  },
+  {
+    "id": 14,
+    "query": "Where are we leaving money on the table? Identify the largest sources of pricing and profitability leakage by showing leakage source, impacted entities, revenue exposure, recoverable value, and leakage rank. Highlight the biggest opportunities to recover lost revenue or margin."
+  },
+  {
+    "id": 15,
+    "query": "What behaviors are destroying margin? Identify the business behaviors causing the greatest margin leakage and profitability erosion. Return behavior, impacted entities, revenue exposure, margin leakage, and behavior rank, ordered by the most destructive margin impact."
+  },
+  {
+    "id": 16,
+    "query": "Which incentives are driving the most growth and margin? Identify incentive types that deliver the strongest combination of growth performance and margin contribution. Return incentive type, agreement count, revenue, quantity, commitment attainment, rebate metrics, realized margin, net margin after rebate, chargeback value, discount values, and ranking fields for growth, margin, and overall incentive effectiveness."
+  },
+  {
+    "id": 17,
+    "query": "Where do price inversions exist across the portfolio? Identify products with price misalignment between customer classes or classes of trade. Return product details, ICC code, and the two classes of trade involved in the price inversion. Use this analysis when users ask about price inversions, price inconsistencies, pricing anomalies, pricing misalignment across channels, or pricing differences between customer segments."
+  },
+  {
+    "id": 18,
+    "query": "What customers are trending to meet or exceed their targets for growth incentive payouts? Identify customers whose growth incentive payout performance is either already exceeding target or trending below target. Return customer number, agreement number, and payout trend status to highlight customers' progress toward incentive attainment."
+  },
+  {
+    "id": 19,
+    "query": "Which SKUs have legacy pricing misaligned with current architecture? Identify SKUs where legacy pricing is inconsistent with the current pricing architecture by comparing lowest price, highest price, price gap, and variance percentage across agreements and classes of trade."
+  },
+  {
+    "id": 20,
+    "query": "Where do we have legacy pricing that has not been harmonized? Identify agreements and customers where legacy pricing still needs to be rebaselined or harmonized with current pricing architecture. Return agreement number, agreement description, trade organization, customer name, class of trade, and legacy pricing status."
+  },
+  {
+    "id": 21,
+    "query": "Which distributors are driving the highest margin? Identify distributors generating the highest margin opportunities based on distributor-customer-product combinations ranked by margin value. Return distributor, customer, product, and product category details ordered by MARGIN_VALUE descending."
+  },
+  {
+    "id": 22,
+    "query": "What structural pricing issue could cause us margin next year? Identify agreement, customer, and product records with structural pricing risks such as pricing architecture misalignment, legacy pricing margin drag, or gross-to-net leakage risk that could negatively impact future margin."
+  }
+]

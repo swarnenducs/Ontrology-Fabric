@@ -22,15 +22,17 @@ from langgraph.types import Command
 from nl2sql_api.config import Settings
 from nl2sql_api.graph import nodes as n
 from nl2sql_api.graph.context import history_tokens
+from nl2sql_api.graph import flow_logging
 from nl2sql_api.graph.nodes import Deps, Nodes
 from nl2sql_api.graph.state import GraphState
 
 
-def _sync_call_log(nd: Nodes, fn):
+def _sync_call_log(nd: Nodes, fn, *, node_name: str):
     """After each node, copy the per-turn call bag onto state so SSE / log_turn see the full list.
 
     Preserve the original signature so LangGraph still injects ``RunnableConfig`` when the node
     declares it (a shared ``config: Any = None`` wrapper would leave config unset).
+    When ``EXTENSIVE_LOGGING`` is on, also emit ``prev --> node_name`` flow lines.
     """
     from langchain_core.runnables import RunnableConfig
 
@@ -43,13 +45,28 @@ def _sync_call_log(nd: Nodes, fn):
             return {**out, "call_log": calls}
         return out
 
+    def _after(state: GraphState, out: Any) -> Any:
+        attached = _attach(state, out)
+        rid = None
+        if isinstance(attached, dict):
+            rid = attached.get("request_id")
+        flow_logging.ensure_turn(
+            request_id=rid or state.get("request_id"), enabled=bool(nd.s.EXTENSIVE_LOGGING))
+        return attached
+
     if takes_config:
         def wrapped(state: GraphState, config: RunnableConfig) -> Any:
-            return _attach(state, fn(state, config))
+            flow_logging.ensure_turn(
+                request_id=state.get("request_id"), enabled=bool(nd.s.EXTENSIVE_LOGGING))
+            flow_logging.step(node_name, kind="node")
+            return _after(state, fn(state, config))
         return wrapped
 
     def wrapped_state_only(state: GraphState) -> Any:
-        return _attach(state, fn(state))
+        flow_logging.ensure_turn(
+            request_id=state.get("request_id"), enabled=bool(nd.s.EXTENSIVE_LOGGING))
+        flow_logging.step(node_name, kind="node")
+        return _after(state, fn(state))
 
     return wrapped_state_only
 
@@ -58,17 +75,27 @@ def build_graph(deps: Deps) -> StateGraph:
     nd = Nodes(deps)
     max_attempts = deps.settings.SQL_MAX_ATTEMPTS
     g = StateGraph(GraphState)
-    for name in ("manage_context", "intent_router", "ground_question", "clarify", "plan_strategy", "generate_sql",
-                 "validate_sql", "correct_sql", "execute_sql", "format_answer", "collect_params", "execute_procedure",
-                 "describe_object", "respond_not_documented", "respond_failure", "plan_document", "call_ppt_mcp",
-                 "call_pdf_mcp", "summarize_session", "save_summary", "log_turn"):
-        g.add_node(name, _sync_call_log(nd, getattr(nd, name)))
+    for name in ("manage_context", "build_turn_context", "intent_router", "ground_question", "clarify",
+                 "plan_strategy", "generate_sql", "validate_sql", "correct_sql", "execute_sql", "format_answer",
+                 "collect_params", "execute_procedure", "describe_object", "respond_not_documented", "respond_failure",
+                 "plan_document", "call_ppt_mcp", "call_pdf_mcp", "summarize_session", "save_summary", "log_turn",
+                 "resolve_target_turn", "explain_turn", "result_followup", "rewrite_standalone", "help_answer"):
+        g.add_node(name, _sync_call_log(nd, getattr(nd, name), node_name=name))
     g._nl2sql_nodes = nd  # type: ignore[attr-defined]  # for TurnOutcome.calls after interrupt
 
     g.add_edge(START, "manage_context")
-    g.add_edge("manage_context", "intent_router")
+    g.add_edge("manage_context", "build_turn_context")
+    g.add_edge("build_turn_context", "intent_router")
     g.add_conditional_edges("intent_router", n.route_intent,
-                            ["ground_question", "describe_object", "plan_document", "summarize_session", "respond_failure"])
+                            ["ground_question", "describe_object", "plan_document", "summarize_session",
+                             "respond_failure", "resolve_target_turn", "help_answer"])
+    g.add_conditional_edges("resolve_target_turn", n.route_after_resolve,
+                            ["explain_turn", "result_followup", "rewrite_standalone", "log_turn"])
+    g.add_edge("explain_turn", "log_turn")
+    g.add_conditional_edges("result_followup", n.route_after_result_followup,
+                            ["log_turn", "ground_question", "respond_not_documented"])
+    g.add_edge("rewrite_standalone", "ground_question")
+    g.add_edge("help_answer", "log_turn")
     g.add_conditional_edges("ground_question", n.route_grounding,
                             ["clarify", "respond_not_documented", "collect_params", "plan_strategy", "respond_failure"])
     g.add_conditional_edges("clarify", n.route_clarify, ["ground_question", "collect_params"])
@@ -147,14 +174,29 @@ class Workflow:
 
     def _run(self, payload: Any, session_id: str, user_id: str, on_step: Callable[[str], None] | None) -> TurnOutcome:
         """``on_step(node)`` is called after each node (progress for the streaming API)."""
+        rid = payload.get("request_id") if isinstance(payload, dict) else None
+        extensive = bool(self.deps.settings.EXTENSIVE_LOGGING)
+        flow_logging.begin_turn(request_id=rid, enabled=extensive)
         config = self.config(session_id, user_id)
-        for chunk in self.graph.stream(payload, config, stream_mode="updates"):
-            if on_step is not None:
-                for node in chunk:
-                    if node != "__interrupt__":
-                        on_step(node)
-        snap = self.graph.get_state(config)
-        state = snap.values
+        snap = None
+        state: dict[str, Any] = {}
+        try:
+            for chunk in self.graph.stream(payload, config, stream_mode="updates"):
+                if on_step is not None:
+                    for node in chunk:
+                        if node != "__interrupt__":
+                            on_step(node)
+            snap = self.graph.get_state(config)
+            state = snap.values
+        finally:
+            chain = flow_logging.end_turn()
+            if extensive and chain:
+                flow_logging.log.info(
+                    "flow rid=%s  path: %s",
+                    state.get("request_id") or rid or "-",
+                    flow_logging.format_chain(chain),
+                )
+        assert snap is not None
         if snap.interrupts:
             from nl2sql_api.graph.answer_payload import clarification_block, make_payload, payload_status_for
             q = snap.interrupts[0].value or {}

@@ -58,7 +58,8 @@ _FILE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 CONTENT_TYPES = {"pdf": "application/pdf",
                  "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
 STEP_LABELS = {
-    "manage_context": "Reading the conversation", "intent_router": "Understanding the request",
+    "manage_context": "Reading the conversation", "build_turn_context": "Loading earlier turns",
+    "intent_router": "Understanding the request",
     "ground_question": "Finding the documented data", "clarify": "Waiting for your answer",
     "plan_strategy": "Planning the query", "generate_sql": "Writing the query", "validate_sql": "Checking the query",
     "correct_sql": "Correcting the query", "execute_sql": "Running the query", "format_answer": "Writing the answer",
@@ -67,6 +68,9 @@ STEP_LABELS = {
     "respond_failure": "Preparing the reply", "plan_document": "Planning the report",
     "call_ppt_mcp": "Building the PowerPoint", "call_pdf_mcp": "Building the PDF",
     "summarize_session": "Summarising the session", "save_summary": "Saving the summary", "log_turn": "Saving",
+    "resolve_target_turn": "Finding the earlier answer", "explain_turn": "Explaining the earlier answer",
+    "result_followup": "Using the earlier result", "rewrite_standalone": "Rewriting as a new question",
+    "help_answer": "Listing what I can do",
 }
 SSE_RESPONSES: dict[int | str, dict[str, Any]] = {200: {
     "description": "Server-Sent Events: progress*, then answer | clarification | not_documented | error, then done",

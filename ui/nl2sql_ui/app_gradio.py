@@ -268,25 +268,50 @@ class UiController:
 
         payload = envelope_from_event("answer", data) or {}
         trace = data.get("trace") or payload.get("grounding_trace") or {}
+        prev = state.get("details") or empty_details()
         d = empty_details()
-        d["trace"] = fmt.trace_markdown(trace, state.get("environment") or "local")
-        d["sql"] = trace.get("sql") or ""
+        if trace:
+            d["trace"] = fmt.trace_markdown(trace, state.get("environment") or "local")
+            d["sql"] = trace.get("sql") or ""
+        else:
+            # Follow-ups often have no new grounding — keep the last data turn's details visible.
+            d["trace"] = prev.get("trace") or fmt.trace_markdown(None, state.get("environment") or "local")
+            d["sql"] = prev.get("sql") or ""
         preview = details_from_blocks(payload.get("blocks"))
         if preview.get("headers") is not None:
             d.update(headers=preview["headers"], rows=preview["rows"] or [], note=preview.get("note") or "")
-        if data.get("status") == "answered" and (trace.get("row_count") is not None or preview.get("headers")):
+        # Follow-up answers may attach the prior turn's grounding_trace; load that result, not this request_id.
+        result_rid = data.get("request_id")
+        ref = None
+        if isinstance(trace, dict):
+            ref = trace.get("result_ref")
+        if not ref and isinstance(payload, dict):
+            ref = payload.get("result_ref")
+        if isinstance(ref, str) and "/" in ref:
+            result_rid = ref.split("/", 1)[1] or result_rid
+        elif prev.get("headers") and not preview.get("headers"):
+            # Text-only follow-up: keep prior Results; do not fetch this request's empty result.
+            result_rid = None
+        if (data.get("status") == "answered" and result_rid
+                and (trace.get("row_count") is not None or preview.get("headers"))):
             try:
-                res = client.result(state["session_id"], data["request_id"], limit=self.s.UI_MAX_TABLE_ROWS)
+                res = client.result(state["session_id"], result_rid, limit=self.s.UI_MAX_TABLE_ROWS)
             except ApiError:
                 res = None
             if res is not None:
                 d.update(headers=res.get("columns") or d["headers"], rows=res.get("rows") or d["rows"],
                          note=fmt.results_note(res), sql=res.get("sql") or d["sql"])
                 state["as_of"] = res.get("data_through") or res.get("as_of") or state.get("as_of")
+        if not d.get("headers") and prev.get("headers"):
+            d.update(headers=prev["headers"], rows=prev.get("rows") or [], note=prev.get("note") or "")
+        if not d.get("sql") and prev.get("sql"):
+            d["sql"] = prev["sql"]
+        if not (d.get("trace") or "").strip() or d.get("trace", "").startswith("_Ask a question"):
+            if prev.get("trace") and not str(prev["trace"]).startswith("_Ask a question"):
+                d["trace"] = prev["trace"]
         if payload.get("as_of"):
             state["as_of"] = payload["as_of"] or state.get("as_of")
         # Preserve request_log / calls if already filled; send() refreshes them with URL hits.
-        prev = state.get("details") or {}
         d["calls"] = prev.get("calls") or d.get("calls")
         d["request_log"] = prev.get("request_log") or d.get("request_log")
         state["details"] = d

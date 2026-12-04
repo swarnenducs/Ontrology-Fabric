@@ -49,7 +49,7 @@ def payload(name: str, question: str = Q1) -> dict[str, Any]:
              "recent_turns": [{"role": "user", "content": "Show agreement 0000012345"},
                               {"role": "assistant", "content": "Agreement 0000012345 has 3 products."}]}
     if name == "INTENT_ROUTER_PROMPT":
-        return {"question": question, "has_results": True, **convo}
+        return {"question": question, "has_results": True, "turn_context": {"turns": []}, **convo}
     if name == "GROUNDING_PROMPT":
         return {"question": question, "context_yaml": grounding_context_yaml(question), "data_mode": "local_mirror",
                 "clarifications_given": [{"term": "price", "meaning": "agreement price"}], **convo}

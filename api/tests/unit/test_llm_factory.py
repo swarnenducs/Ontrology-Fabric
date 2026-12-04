@@ -26,7 +26,7 @@ def test_openai_chat_model(jwt_dev_secret: str) -> None:
     llm = chat_model(_settings(jwt_dev_secret, LLM_CHAT_MODEL="gpt-4.1-mini", LLM_API_KEY=FAKE_KEY, LLM_TIMEOUT_S=30))
     assert isinstance(llm, ChatOpenAI)
     assert llm.model_name == "gpt-4.1-mini"
-    assert llm.temperature == 0.0
+    assert llm.temperature == 0.1
     assert llm.openai_api_key.get_secret_value() == FAKE_KEY
     assert llm.request_timeout == 30 and llm.max_retries == 2
 

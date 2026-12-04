@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from nl2sql_ui.example_queries import example_query_texts
 from nl2sql_ui.renderers import envelope_from_event, render_blocks
 
 LOCAL_ONLY_MARKERS = ("UNAVAILABLE_LOCALLY", "LOCAL_UNSUPPORTED")
@@ -15,17 +16,8 @@ SIGN_IN_AGAIN = "Your sign-in has expired. Please sign in again."
 LABEL_ICONS = {"final": "✓", "provisional": "◐", "pending": "⏳", "none": "·"}
 LABEL_TEXT = {"final": "Final summary", "provisional": "Provisional summary (the session continued or is still open)",
               "pending": "Summary pending", "none": "No summary yet"}
-EXAMPLE_QUESTIONS = [  # plan.md §12 golden questions 1-8 and 13
-    "What is the agreement price for each product on agreement 0000012345?",
-    "What was revenue in the last 12 months by agreement and product?",
-    "Which end customers are covered by agreement 0000012345?",
-    "Gross margin % by franchise for the last 12 months",
-    "How deep are discounts vs list by customer and product?",
-    "Compare our product ASP with competitor ASP",
-    "What are the rebate and admin fee on agreement 0000012345?",
-    "Which contracts expire next quarter?",
-    "What does ZBGP mean?",
-]
+# Canonical prompts from ``eval/example_queries.json`` (kept as query text).
+EXAMPLE_QUESTIONS = example_query_texts()
 
 
 def user_message(text: str) -> dict[str, Any]:

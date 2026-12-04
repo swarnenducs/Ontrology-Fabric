@@ -89,7 +89,8 @@ def render_notice(block: dict[str, Any]) -> str:
     level = (block.get("level") or "info").lower()
     icon = {"info": "ℹ️", "warning": "⚠️", "error": "⚠️"}.get(level, "ℹ️")
     title = _esc(block.get("title") or level.title())
-    message = _esc(block.get("message") or "")
+    # Preserve multi-line gap details in chat markdown.
+    message = _esc(block.get("message") or "").replace("\n", "\n\n")
     return f"{icon} **{title}.** {message}"
 
 

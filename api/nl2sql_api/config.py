@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = Field("openai", pattern=_PROVIDER_ID)
     LLM_CHAT_MODEL: str | None = None  # model name; for azure_openai the deployment name
     LLM_API_KEY: SecretStr | None = None  # empty: the provider's own env var / Entra (azure_openai)
-    LLM_TEMPERATURE: float | None = Field(0.0, ge=0.0, le=2.0)
+    LLM_TEMPERATURE: float | None = Field(0.1, ge=0.0, le=2.0)
     LLM_TIMEOUT_S: int = Field(60, ge=1, le=600)
     LLM_MAX_RETRIES: int = Field(2, ge=0, le=10)
 
@@ -119,6 +119,19 @@ class Settings(BaseSettings):
     RATE_LIMIT_MESSAGES_PER_MIN: int = Field(20, ge=1)
     RATE_LIMIT_ADMIN_PER_MIN: int = Field(30, ge=1)
     CORS_ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://127.0.0.1:7860"])
+    # Method-to-method flow log (graph node / llm / mcp): "manage_context --> intent_router".
+    # Env: EXTENSIVE_LOGGING=true  (alias: EXTENSE_LOGGING)
+    EXTENSIVE_LOGGING: bool = Field(
+        True,
+        validation_alias=AliasChoices("EXTENSIVE_LOGGING", "EXTENSE_LOGGING"),
+    )
+    # When true, NOT_DOCUMENTED chat replies include the ontology-gap / extract-failure detail.
+    # Gaps are always written to OntologyBacklog + request logs either way.
+    # Env: ONTOLOGY_GAP_SHOW=true  (alias: ontology_gap_show)
+    ONTOLOGY_GAP_SHOW: bool = Field(
+        True,
+        validation_alias=AliasChoices("ONTOLOGY_GAP_SHOW", "ontology_gap_show"),
+    )
 
     # --- Context window & summaries (plan.md §9.4) ------------------------------------
     CONTEXT_MAX_TOKENS: int = Field(16_000, ge=100)

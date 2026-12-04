@@ -195,7 +195,9 @@ def test_runner_renders_validates_and_caches() -> None:
     out = runner.invoke("GROUNDING_PROMPT", payload("GROUNDING_PROMPT"))
     assert isinstance(out, GroundingResult) and out.objects == ["dbo.fact_agreement_item"]
     schema, bound = model.bound[0]
-    assert schema is GroundingResult and bound.messages[0][0] == "system" and "<context>" in bound.messages[1][1]
+    assert schema is GroundingResult
+    assert bound.messages[0].type == "system" and bound.messages[1].type == "human"
+    assert "<context>" in str(bound.messages[1].content)
     runner.invoke("GROUNDING_PROMPT", payload("GROUNDING_PROMPT"), GroundingResult)
     assert len(model.bound) == 1  # one structured binding per prompt
     assert asyncio.run(runner.ainvoke("GROUNDING_PROMPT", payload("GROUNDING_PROMPT"))).status == "ok"
