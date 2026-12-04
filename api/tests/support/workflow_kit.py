@@ -126,5 +126,7 @@ def make_kit(settings: Settings, llm: StubLLM | None = None, mcp: FakeMcp | None
     deps = Deps(settings=settings, llm=llm, mcp=mcp, store=store, results=results,
                 counter=TokenCounter(settings.LLM_CHAT_MODEL), summaries=summaries)
     workflow = Workflow(deps, get_checkpointer(settings))
-    services = build_services(settings, llm=llm, mcp=mcp, workflow=workflow, summaries=summaries)
+    # eval_runner=None keeps /admin/eval/run at 503 in API tests and avoids pulling the root eval/ package.
+    services = build_services(settings, llm=llm, mcp=mcp, workflow=workflow, summaries=summaries,
+                              eval_runner=None)
     return Kit(settings, llm, mcp, store, workflow, services)

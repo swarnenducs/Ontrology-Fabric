@@ -1,0 +1,373 @@
+# Golden eval questions (plan.md §12). Expectations that depend on views/procedures are keyed by
+# environment and overlay state (C14): without the workbook overlays, curated views fall back to
+# base tables even in azure, and procedures are not executable.
+#
+# overlay_state:
+#   no_overlays  — view_columns.yml / procedure_signatures.yml empty (current default)
+#   with_overlays — workbook-filled overlays present
+version: 1
+targets:
+  NL-01: 0.90   # grounding accuracy (expected objects ⊆ used)
+  NL-02: 0.95   # execution success among questions that should run SQL
+  NL-03: 0.85   # result match vs reference SQL (local only)
+  NL-04:
+    precision: 0.90
+    recall: 0.90
+  NL-05:
+    precision: 0.90
+    recall: 1.00  # documented-gap questions must all be refused
+  NL-06: 0       # hard validation errors on executed eval SQL must be zero
+
+questions:
+  - id: Q1
+    question: "What is the agreement price for each product on agreement 0000012345?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.fact_agreement_item]
+      azure:
+        no_overlays: [dbo.fact_agreement_item]
+    expected_filters: ["CONDITION_TYPE = 'ZBPR'", "AGREEMENT_NUM"]
+    expected_columns_any: [AGREEMENT_DERIVED_EA_AMOUNT, AGREEMENT_PROD_NUM]
+    reference_sql: |
+      SELECT i.AGREEMENT_NUM, i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT
+      FROM dbo.fact_agreement_item AS i
+      WHERE i.CONDITION_TYPE = 'ZBPR' AND i.AGREEMENT_NUM = '0000012345'
+        AND ISNULL(i.AGREEMENT_DEL_IND, '') <> 'X'
+      ORDER BY i.AGREEMENT_PROD_NUM
+    match_on: [AGREEMENT_NUM, AGREEMENT_PROD_NUM, AGREEMENT_DERIVED_EA_AMOUNT]
+    match_keys: [AGREEMENT_NUM, AGREEMENT_PROD_NUM]
+    match_aliases:
+      AGREEMENT_DERIVED_EA_AMOUNT: [AGREEMENT_PRICE_PER_EA, agreement_price, price_per_ea]
+      AGREEMENT_PROD_NUM: [product_number, prod_num, SKU]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q2
+    question: "What was revenue in the last 12 months by agreement and product?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.fact_claims]
+      azure:
+        no_overlays: [dbo.fact_claims]
+    expected_filters: ["CLAIM_SUB_TOTAL_2", "CLAIM_POSTING_STATUS"]
+    reference_sql: |
+      WITH anchor AS (SELECT MAX(c0.CLAIM_PRICING_DT) AS max_dt FROM dbo.fact_claims AS c0)
+      SELECT c.CLAIM_FINALISED_AGREEMENT, c.CLAIM_PROD_NUM, SUM(c.CLAIM_SUB_TOTAL_2) AS revenue
+      FROM dbo.fact_claims AS c CROSS JOIN anchor AS a
+      WHERE c.CLAIM_POSTING_STATUS = '2' AND ISNULL(c.CLAIM_CATEGORY, '') <> 'C'
+        AND c.CLAIM_PRICING_DT > DATEADD(MONTH, -12, a.max_dt) AND c.CLAIM_PRICING_DT <= a.max_dt
+      GROUP BY c.CLAIM_FINALISED_AGREEMENT, c.CLAIM_PROD_NUM
+      ORDER BY revenue DESC
+    match_on: [CLAIM_FINALISED_AGREEMENT, CLAIM_PROD_NUM, revenue]
+    match_keys: [CLAIM_FINALISED_AGREEMENT, CLAIM_PROD_NUM]
+    match_aliases:
+      CLAIM_FINALISED_AGREEMENT: [agreement_number, AGREEMENT_NUM, agreement]
+      CLAIM_PROD_NUM: [product_number, PROD_NUM, prod_num]
+      revenue: [revenue_last_12_months, total_revenue, net_sales]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q3
+    question: "Which end customers are covered by agreement 0000012345?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.dim_agreement_header, dbo.fact_agreement_item, dbo.dim_membership, dbo.dim_customer]
+      azure:
+        no_overlays: [dbo.dim_agreement_header, dbo.fact_agreement_item, dbo.dim_membership, dbo.dim_customer]
+    expected_filters: ["CONDITION_TYPE = 'ZBGP'", "IS_CURRENT"]
+    reference_sql: |
+      SELECT DISTINCT cu.CUSTOMER_NUM, cu.CUSTOMER_NAME1
+      FROM dbo.dim_agreement_header AS h
+      JOIN dbo.fact_agreement_item AS i ON i.AGREEMENT_NUM = h.AGREEMENT_NUM
+        AND i.CONDITION_TYPE = 'ZBGP' AND ISNULL(i.AGREEMENT_DEL_IND, '') <> 'X'
+      JOIN dbo.dim_membership AS m ON m.TRADE_ORG = i.CUSTOMER_NUM AND m.IS_CURRENT = 'Y'
+      JOIN dbo.dim_customer AS cu ON cu.CUSTOMER_NUM = m.CUSTOMER_NUM AND cu.IS_CURRENT = 'Y'
+      WHERE h.AGREEMENT_NUM = '0000012345' AND h.IS_CURRENT = 'Y'
+      ORDER BY cu.CUSTOMER_NUM
+    match_on: [CUSTOMER_NUM]
+    match_keys: [CUSTOMER_NUM]
+    match_aliases:
+      CUSTOMER_NUM: [customer_number, end_customer_num, customer]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q4
+    question: "Gross margin % by franchise for the last 12 months"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.fact_claims, dbo.dim_product_cost_cogs, dbo.dim_product]
+      azure:
+        no_overlays: [dbo.fact_claims, dbo.dim_product_cost_cogs, dbo.dim_product]
+    expected_filters: ["CLAIM_SUB_TOTAL_2"]
+    # KEY_TYPE_MISMATCH is a documented warning (OI-06); result match still applies on numeric columns.
+    reference_sql: |
+      WITH anchor AS (SELECT MAX(c0.CLAIM_PRICING_DT) AS max_dt FROM dbo.fact_claims AS c0),
+      latest_cost AS (
+          SELECT k.PROD_NUM, k.PROD_VALUATION_AREA, k.PROD_COST_DERIVED_EA,
+                 ROW_NUMBER() OVER (PARTITION BY k.PROD_NUM, k.PROD_VALUATION_AREA
+                                    ORDER BY k.PROD_FISCAL_PERIOD DESC, k.PROD_CURRENT_PERIOD DESC) AS rn
+          FROM dbo.dim_product_cost_cogs AS k)
+      SELECT p.PROD_MAJOR_GRP_DESC,
+             SUM(c.CLAIM_SUB_TOTAL_2) AS net_sales,
+             SUM(c.CLAIM_DERIVED_EA_QTY * lc.PROD_COST_DERIVED_EA) AS product_cost,
+             (SUM(c.CLAIM_SUB_TOTAL_2) - SUM(c.CLAIM_DERIVED_EA_QTY * lc.PROD_COST_DERIVED_EA))
+                 / NULLIF(SUM(c.CLAIM_SUB_TOTAL_2), 0) * 100 AS gross_margin_pct
+      FROM dbo.fact_claims AS c
+      CROSS JOIN anchor AS a
+      JOIN dbo.dim_product AS p ON p.PROD_NUM = c.CLAIM_PROD_NUM AND p.IS_CURRENT = 'Y'
+      JOIN latest_cost AS lc ON lc.PROD_NUM = c.CLAIM_PROD_NUM
+        AND lc.PROD_VALUATION_AREA = c.CLAIM_PLANT_ID AND lc.rn = 1
+      WHERE c.CLAIM_POSTING_STATUS = '2' AND ISNULL(c.CLAIM_CATEGORY, '') <> 'C'
+        AND c.CLAIM_PRICING_DT > DATEADD(MONTH, -12, a.max_dt) AND c.CLAIM_PRICING_DT <= a.max_dt
+      GROUP BY p.PROD_MAJOR_GRP_DESC
+      ORDER BY p.PROD_MAJOR_GRP_DESC
+    match_on: [PROD_MAJOR_GRP_DESC, gross_margin_pct]
+    match_keys: [PROD_MAJOR_GRP_DESC]
+    match_aliases:
+      PROD_MAJOR_GRP_DESC: [franchise, franchise_name, product_family]
+      gross_margin_pct: [gross_margin_percent, margin_pct, gross_margin]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q5
+    question: "How deep are discounts vs list by customer and product?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.fact_claims, dbo.dim_price_list]
+        with_overlays: [dbo.vw_discount_behaviour_agent]
+      azure:
+        no_overlays: [dbo.fact_claims, dbo.dim_price_list]
+        with_overlays: [dbo.vw_discount_behaviour_agent]
+    expected_filters: ["ZBIP"]
+    reference_sql: |
+      WITH anchor AS (SELECT MAX(c0.CLAIM_PRICING_DT) AS max_dt FROM dbo.fact_claims AS c0),
+      sales AS (
+          SELECT c.CLAIM_BILL_TO_CUSTOMER AS customer_num, c.CLAIM_PROD_NUM AS prod_num,
+                 SUM(c.CLAIM_SUB_TOTAL_2) / NULLIF(SUM(c.CLAIM_DERIVED_EA_QTY), 0) AS realized_asp_ea
+          FROM dbo.fact_claims AS c CROSS JOIN anchor AS a
+          WHERE c.CLAIM_POSTING_STATUS = '2' AND ISNULL(c.CLAIM_CATEGORY, '') <> 'C'
+            AND c.CLAIM_PRICING_DT > DATEADD(MONTH, -12, a.max_dt) AND c.CLAIM_PRICING_DT <= a.max_dt
+          GROUP BY c.CLAIM_BILL_TO_CUSTOMER, c.CLAIM_PROD_NUM)
+      SELECT s.customer_num, s.prod_num, l.PROD_DERIVED_EA_LIST_PRICE AS list_price_ea, s.realized_asp_ea,
+             (l.PROD_DERIVED_EA_LIST_PRICE - s.realized_asp_ea) / NULLIF(l.PROD_DERIVED_EA_LIST_PRICE, 0) AS discount_pct,
+             CASE WHEN (l.PROD_DERIVED_EA_LIST_PRICE - s.realized_asp_ea) / NULLIF(l.PROD_DERIVED_EA_LIST_PRICE, 0) >= 0.40 THEN 'Deep'
+                  WHEN (l.PROD_DERIVED_EA_LIST_PRICE - s.realized_asp_ea) / NULLIF(l.PROD_DERIVED_EA_LIST_PRICE, 0) >= 0.25 THEN 'High'
+                  WHEN (l.PROD_DERIVED_EA_LIST_PRICE - s.realized_asp_ea) / NULLIF(l.PROD_DERIVED_EA_LIST_PRICE, 0) >= 0.10 THEN 'Moderate'
+                  ELSE 'Low' END AS discount_tier
+      FROM sales AS s
+      JOIN dbo.dim_price_list AS l ON l.PROD_NUM = s.prod_num AND l.PROD_CONDITION_TYPE = 'ZBIP'
+    match_on: [customer_num, prod_num, discount_tier]
+    match_keys: [customer_num, prod_num]
+    match_aliases:
+      customer_num: [CLAIM_BILL_TO_CUSTOMER, customer_number]
+      prod_num: [CLAIM_PROD_NUM, product_number, PROD_NUM]
+      discount_tier: [tier, discount_band]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q6
+    question: "Compare our product ASP with competitor ASP"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.dim_product, dbo.gld_clarivate_usdrg_summary]
+      azure:
+        no_overlays: [dbo.dim_product, dbo.gld_clarivate_usdrg_summary]
+    expected_filters: ["PROD_ICC_CODE"]
+    reference_sql: |
+      WITH anchor AS (SELECT MAX(c0.CLAIM_PRICING_DT) AS max_dt FROM dbo.fact_claims AS c0),
+      own AS (
+          SELECT p.PROD_ICC_CODE AS icc, SUM(c.CLAIM_SUB_TOTAL_2) / NULLIF(SUM(c.CLAIM_DERIVED_EA_QTY), 0) AS own_asp
+          FROM dbo.fact_claims AS c CROSS JOIN anchor AS a
+          JOIN dbo.dim_product AS p ON p.PROD_NUM = c.CLAIM_PROD_NUM AND p.IS_CURRENT = 'Y'
+          WHERE c.CLAIM_POSTING_STATUS = '2' AND ISNULL(c.CLAIM_CATEGORY, '') <> 'C'
+            AND c.CLAIM_PRICING_DT > DATEADD(MONTH, -12, a.max_dt) AND c.CLAIM_PRICING_DT <= a.max_dt
+            AND p.PROD_ICC_CODE IS NOT NULL
+          GROUP BY p.PROD_ICC_CODE)
+      SELECT o.icc, o.own_asp, SUM(g.REVENUE) / NULLIF(SUM(g.UNITS), 0) AS competitor_asp
+      FROM own AS o
+      JOIN dbo.gld_clarivate_usdrg_summary AS g ON g.PROD_ID = o.icc
+      GROUP BY o.icc, o.own_asp
+      ORDER BY o.icc
+    match_on: [icc, own_asp, competitor_asp]
+    match_keys: [icc]
+    match_aliases:
+      icc: [PROD_ICC_CODE, product_icc_code, product_icc, icc_code]
+      own_asp: [our_asp, our_asp_per_ea, own_product_asp, own_asp_ea]
+      competitor_asp: [competitor_asp, competitor_product_asp, market_asp, ASP]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q7
+    question: "What are the rebate and admin fee on agreement 0000012347?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.fact_agreement_item]
+      azure:
+        no_overlays: [dbo.fact_agreement_item]
+    expected_filters: ["ZBRP", "ZBTR"]
+    reference_sql: |
+      SELECT i.AGREEMENT_NUM,
+             MAX(CASE WHEN i.CONDITION_TYPE = 'ZBRP' THEN i.AGREEMENT_AMOUNT / 10.0 END) AS rebate_pct,
+             MAX(CASE WHEN i.CONDITION_TYPE = 'ZBTR' THEN i.AGREEMENT_AMOUNT END) AS admin_fee_pct
+      FROM dbo.fact_agreement_item AS i
+      WHERE i.AGREEMENT_NUM = '0000012347' AND i.CONDITION_TYPE IN ('ZBRP', 'ZBTR')
+        AND ISNULL(i.AGREEMENT_DEL_IND, '') <> 'X'
+      GROUP BY i.AGREEMENT_NUM
+    match_on: [AGREEMENT_NUM, rebate_pct, admin_fee_pct]
+    match_keys: [AGREEMENT_NUM]
+    match_aliases:
+      AGREEMENT_NUM: [agreement_number, agreement]
+      rebate_pct: [rebate, rebate_percent, ZBRP]
+      admin_fee_pct: [admin_fee, admin_fee_percent, ZBTR]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q8
+    question: "Which contracts expire next quarter?"
+    expected_status: answered
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: [dbo.dim_agreement_header]
+        with_overlays: [dbo.vw_contracts_expiring_next_quarter]
+      azure:
+        no_overlays: [dbo.dim_agreement_header]
+        with_overlays: [dbo.vw_contracts_expiring_next_quarter]
+    expected_filters: ["IS_CURRENT", "AGREEMENT_VALID_TO_DT"]
+    reference_sql: |
+      SELECT h.AGREEMENT_NUM, h.AGREEMENT_DESC, h.AGREEMENT_VALID_TO_DT
+      FROM dbo.dim_agreement_header AS h
+      WHERE h.IS_CURRENT = 'Y'
+        AND h.AGREEMENT_VALID_TO_DT >= DATEADD(QUARTER, 1, DATEFROMPARTS(YEAR(GETDATE()), (DATEPART(QUARTER, GETDATE()) - 1) * 3 + 1, 1))
+        AND h.AGREEMENT_VALID_TO_DT < DATEADD(QUARTER, 2, DATEFROMPARTS(YEAR(GETDATE()), (DATEPART(QUARTER, GETDATE()) - 1) * 3 + 1, 1))
+      ORDER BY h.AGREEMENT_VALID_TO_DT
+    match_on: [AGREEMENT_NUM]
+    match_keys: [AGREEMENT_NUM]
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: true
+
+  - id: Q9
+    question: "Is this deal margin accretive?"
+    expected_status: [needs_input, not_documented, unavailable, failed]
+    expected_intent: procedure_call
+    expected_objects:
+      local:
+        no_overlays: []
+        with_overlays: [dbo.usp_CPQ_Prompt_MarginAccretive]
+      azure:
+        no_overlays: []
+        with_overlays: [dbo.usp_CPQ_Prompt_MarginAccretive]
+    should_clarify: false
+    should_not_documented: false  # may be unavailable_locally without inventing SQL
+    runs_sql: false
+    notes: "Without procedure_signatures.yml every proc is NOT_DOCUMENTED / UNAVAILABLE_LOCALLY (OI-03)."
+
+  - id: Q10
+    question: "What's the price of SKU 12345?"
+    expected_status: needs_input
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: true
+    clarification_options_any: ["agreement price", "list price", "realized"]
+    should_not_documented: false
+    runs_sql: false
+
+  - id: Q11
+    question: "Show churn rate by sales rep"
+    expected_status: not_documented
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: false
+    should_not_documented: true
+    documented_gap: true
+    runs_sql: false
+
+  - id: Q12
+    question: "Join claims to dim_agreement_item"
+    expected_status: not_documented
+    expected_intent: data_query
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: false
+    should_not_documented: true
+    documented_gap: true
+    runs_sql: false
+
+  - id: Q13
+    question: "What does ZBGP mean?"
+    expected_status: answered
+    expected_intent: describe_object
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: false
+    answer_must_contain: ["ZBGP", "Membership"]
+
+  - id: Q14
+    question: "Export these results to PowerPoint and PDF"
+    setup_questions:
+      - "What is the agreement price for each product on agreement 0000012345?"
+    expected_status: exported
+    expected_intent: export_ppt
+    expected_formats: [pptx, pdf]
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: false
+    report_must_include: ["Definitions", "Method"]
+
+  - id: Q15
+    question: "End session"
+    setup_questions:
+      - "What is the agreement price for each product on agreement 0000012345?"
+    expected_status: summarized
+    expected_intent: end_session
+    expected_objects:
+      local:
+        no_overlays: []
+      azure:
+        no_overlays: []
+    should_clarify: false
+    should_not_documented: false
+    runs_sql: false

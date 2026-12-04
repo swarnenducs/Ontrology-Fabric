@@ -379,6 +379,31 @@ The user asked for the API, MCP server and UI in different folders that **share 
 
 ---
 
+## 4o. Phase 13 decisions (golden eval & local validation)
+
+| ID | Decision | Why |
+|---|---|---|
+| D13-1 | `eval/` at the repo root (Phase 7b): `golden_questions.yml`, `models.py`, `compare.py`, `scoring.py`, `runner.py`, `run_eval.py` (`python -m eval`). Not owned by any of the three projects. | Plan §2 / D7b-1. |
+| D13-2 | Expectations are keyed by `app_env` × `overlay_state` (`no_overlays` / `with_overlays`) per C14. Empty workbook overlays → base-table expectations even for Q5/Q8. | Workbook still absent. |
+| D13-3 | NL-03 compares projected key/value bags with alias maps (`match_aliases`) and 2-dp metric rounding. Keys keep canonical digit form (no float coercion of ids). | Model renames columns (`AGREEMENT_PRICE_PER_EA`); float ids broke bag equality. |
+| D13-4 | API `Services.eval_runner` auto-wires from `EVAL_QUESTIONS_PATH` or `../eval/golden_questions.yml` via `eval_bridge.py` when `build_services` is called with the default sentinel; test kits pass `eval_runner=None` so `/admin/eval/run` stays 503 offline. | D11-11; independence (no `../` string in package source — use `Path.parent`). |
+| D13-5 | E2E conversation tests CM-14, CM-15, CM-16, CM-19, SUM-02 live in `api/tests/e2e/test_conversations.py` (stub LLM). SUM-07 already covered in services. Real-LLM golden path is `system_tests/test_golden_eval.py` + `python -m eval`. | validation_plan §G / Phase 13 exit. |
+| D13-6 | Eval CLI wires `SummaryService` into the workflow (Q15) and closes checkpointers before deleting the temp dir (Windows file locks). Pauses between questions and retries on provider 429s. | Manual full run. |
+
+**NL-03 misses (first clean full run, targets not lowered):**
+
+| Q | Root cause | Proposed fix |
+|---|---|---|
+| Q1 | Model result had 21 price rows vs 19 reference (extra SKUs after product join / SCD) | Tighten SQL_GENERATION few-shots; or score key⊆ref with value tolerance |
+| Q2 | Same keys but different revenue (model adds `IS_CURRENT` on dims; different fan-out) | Align reference SQL with CURRENT_DIMENSION_ROWS, or accept filter-equivalent match |
+| Q4 | Margins within ~0.01–0.1 pp before 2-dp rounding helped; residual join/cost differences possible | Keep 2-dp; re-check after Q2-style filter alignment |
+| Q5 | Different discount SQL (date-valid list price join, extra customer dim) → different tier bags | Prefer ontology metric template / view once overlays exist |
+| Q6 | Grain is product×competitor×period vs reference ICC aggregate; column aliases | Constrain generation to ICC-level aggregate; expand aliases |
+
+**Rate limits:** a second full run hit OpenAI 429s; smoke (4 questions) and the first full run are the evidence for Phase 13. Re-run `python -m eval` when quota allows.
+
+---
+
 ## 5. Open questions (for the Phase 0 checkpoint)
 
 1. **Python is not installed.** Which version should I target? 3.12 is recommended for wide wheel availability (`chromadb`, `pyodbc`, `pyarrow`). Install it via `winget install Python.Python.3.12`, then I create `.venv` in the repo.

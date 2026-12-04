@@ -103,6 +103,8 @@ class Settings(BaseSettings):
     # --- Local files (both envs) -------------------------------------------------------
     RESULTS_DIR: Path = Path("data/results")  # full (capped) query results, one JSON file per request
     EXPORTS_DIR: Path = Path("data/exports")  # generated PPTX/PDF files, served by the owner-checked route
+    # Golden eval suite (Phase 13). Empty → look for eval/golden_questions.yml next to the api/ folder.
+    EVAL_QUESTIONS_PATH: Path | None = None
 
     # --- API auth (plan.md §11a) -----------------------------------------------------
     JWT_DEV_SECRET: SecretStr | None = None  # local only; HS256

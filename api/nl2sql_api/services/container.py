@@ -12,6 +12,7 @@ from nl2sql_api.services.context_service import SummaryJobs, SummaryService
 from nl2sql_api.services.history_service import HistoryService
 
 EvalRunner = Callable[[], dict[str, Any]]  # the golden eval (Phase 13): returns its metrics
+_UNSET: Any = object()  # default: attach the root eval/ suite when present (production create_app)
 
 
 @dataclass
@@ -42,7 +43,8 @@ class Services:
 
 
 def build_services(settings: Settings, *, llm=None, mcp=None, workflow: Workflow | None = None,
-                   summaries: SummaryService | None = None, eval_runner: EvalRunner | None = None) -> Services:
+                   summaries: SummaryService | None = None,
+                   eval_runner: EvalRunner | None | Any = _UNSET) -> Services:
     from nl2sql_api.db.context_engine import session_factory
     from nl2sql_api.graph.results import ResultStore
     from nl2sql_api.prompts.runner import runner_from_settings
@@ -56,4 +58,8 @@ def build_services(settings: Settings, *, llm=None, mcp=None, workflow: Workflow
     history = HistoryService(settings, sessions, on_new_session=jobs.on_new_session)
     chat = ChatService(settings, sessions, workflow, history, summaries)
     admin = AdminService(settings, sessions, workflow.deps.mcp, workflow.graph.checkpointer, results_root)
+    if eval_runner is _UNSET:
+        from nl2sql_api.services.eval_bridge import try_build_eval_runner
+
+        eval_runner = try_build_eval_runner(settings, workflow)
     return Services(settings, workflow, summaries, jobs, history, chat, admin, eval_runner)
