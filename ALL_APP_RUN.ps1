@@ -1,18 +1,20 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Ensure the shared .venv exists (create + install if needed), then start MCP + API + UI.
+  Ensure the shared .venv exists (create + install if needed), then start MCP + API + UI + React web.
 
 .DESCRIPTION
   1. Use repo .venv if present; otherwise create it with Python 3.12+ and
      `pip install -r requirements.lock`.
   2. Activate that env in each app window.
   3. Run alembic (unless -NoMigrate), then MCP :8001, API :8000, UI :7860.
+  4. React web app (web/) on :5173: needs Node.js 18+; runs npm ci the first time (skip with -NoWeb).
 
 .EXAMPLE
   .\ALL_APP_RUN.cmd
   .\ALL_APP_RUN.cmd -Stop
   .\ALL_APP_RUN.cmd -Reinstall
+  .\ALL_APP_RUN.cmd -NoWeb
 #>
 [CmdletBinding()]
 param(
@@ -20,6 +22,7 @@ param(
     [switch]$Stop,
     [switch]$Reinstall,
     [switch]$SkipInstall,
+    [switch]$NoWeb,
     [string]$Python = ""
 )
 
@@ -51,7 +54,7 @@ function Wait-Port([int]$Port, [int]$TimeoutSec = 90) {
 }
 
 function Stop-AppPorts {
-    foreach ($port in 8001, 8000, 7860) {
+    foreach ($port in 8001, 8000, 7860, 5173) {
         $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
         foreach ($c in $conns) {
             if ($c.OwningProcess) {
@@ -191,7 +194,7 @@ function Ensure-DotEnvs {
 
 if ($Stop) {
     Stop-AppPorts
-    Write-Host "Stopped listeners on 8001 / 8000 / 7860 (if any)."
+    Write-Host "Stopped listeners on 8001 / 8000 / 7860 / 5173 (if any)."
     exit 0
 }
 
@@ -222,6 +225,35 @@ if (-not $NoMigrate) {
 
 $logDir = Join-Path $Root "data\run_logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+function Get-Npm {
+    # npm.cmd from PATH, else the default Node.js install folder.
+    $cmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $default = Join-Path (Join-Path $env:ProgramFiles "nodejs") "npm.cmd"
+    if (Test-Path $default) { return $default }
+    return $null
+}
+
+function Start-WebWindow {
+    param([string]$Npm, [string]$WebDir, [string]$LogFile)
+    $nodeDir = Split-Path -Parent $Npm
+    $bat = @"
+@echo off
+title Ontrology Web :5173
+cd /d "$WebDir"
+set "PATH=$nodeDir;%PATH%"
+echo === Ontrology Web :5173 ===
+echo Logging to $LogFile
+call "$Npm" run dev -- --host 127.0.0.1 --port 5173 --strictPort 1>>"$LogFile" 2>>&1
+echo.
+echo Process exited with code %ERRORLEVEL%. Press any key to close.
+pause >nul
+"@
+    $batPath = Join-Path $logDir "start_Ontrology_Web_5173.cmd"
+    Set-Content -Path $batPath -Value $bat -Encoding ASCII
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/k", "`"$batPath`"" -WorkingDirectory $WebDir
+}
 
 function Start-AppWindow {
     # Launch via cmd.exe so Python/uvicorn stderr is not wrapped as PowerShell ErrorRecords.
@@ -264,10 +296,39 @@ Start-AppWindow -Title "Ontrology UI :7860" -WorkDir (Join-Path $Root "ui") `
     -ModuleArgs "-m nl2sql_ui" -LogFile (Join-Path $logDir "ui.log")
 Wait-Port 7860 90
 
+$webUp = $false
+if (-not $NoWeb) {
+    $npm = Get-Npm
+    $webDir = Join-Path $Root "web"
+    if (-not $npm) {
+        Write-Host "Node.js not found: skipping the React web app (install Node 18+, or pass -NoWeb)." -ForegroundColor Yellow
+    } elseif (Test-PortOpen 5173) {
+        Write-Host "Port 5173 is already in use: leaving the running web app as it is." -ForegroundColor Yellow
+        $webUp = $true
+    } else {
+        if (-not (Test-Path (Join-Path $webDir "node_modules"))) {
+            Write-Host "Installing web dependencies (npm ci)…" -ForegroundColor Cyan
+            Push-Location $webDir
+            try {
+                $env:PATH = (Split-Path -Parent $npm) + ";" + $env:PATH
+                $code = Invoke-Native $npm ci
+                if ($code -ne 0) { throw "npm ci failed with exit $code" }
+            } finally {
+                Pop-Location
+            }
+        }
+        Write-Host "Starting React web app on :5173…"
+        Start-WebWindow -Npm $npm -WebDir $webDir -LogFile (Join-Path $logDir "web.log")
+        Wait-Port 5173 90
+        $webUp = $true
+    }
+}
+
 Write-Host ""
 Write-Host "All apps running (venv: $VenvDir):" -ForegroundColor Green
 Write-Host "  MCP  http://127.0.0.1:8001/mcp"
 Write-Host "  API  http://127.0.0.1:8000/docs   (health: /health)"
 Write-Host "  UI   http://127.0.0.1:7860"
+if ($webUp) { Write-Host "  Web  http://127.0.0.1:5173   (React)" }
 Write-Host "Logs:  $logDir"
-Write-Host "Stop:  .\ALL_APP_RUN.cmd -Stop   (or close the three windows)"
+Write-Host "Stop:  .\ALL_APP_RUN.cmd -Stop   (or close the app windows)"

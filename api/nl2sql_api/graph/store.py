@@ -103,7 +103,8 @@ class TurnStore:
 
     def latest_turn_with_result(self, *, session_id: str, user_id: str) -> dict[str, Any] | None:
         """Newest non-meta turn that still has a stored result (follow-up target fallback)."""
-        meta = ("explain_previous", "result_followup", "help", "describe_object", "refine_previous")
+        meta = ("explain_previous", "result_followup", "help", "describe_object", "refine_previous",
+                "draft_email", "full_results")
         with self.sessions.begin() as db:
             self._session(db, session_id, user_id, None)
             rows = list(db.scalars(

@@ -1,6 +1,6 @@
 ---
 name: SQL_GENERATION_PROMPT
-version: "2.0"
+version: "2.1"
 purpose: Write one validated-shape T-SQL query from the grounding.
 output_model: SqlGeneration
 inputs:

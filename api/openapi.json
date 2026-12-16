@@ -2141,6 +2141,20 @@
         "title": "StatusOut",
         "type": "object"
       },
+      "StopOut": {
+        "additionalProperties": false,
+        "properties": {
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "title": "StopOut",
+        "type": "object"
+      },
       "SummaryOut": {
         "additionalProperties": false,
         "properties": {
@@ -3599,6 +3613,49 @@
           }
         },
         "summary": "Resume",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/v1/sessions/{session_id}/stop": {
+      "post": {
+        "description": "Stop the session's running answer. Returns once it has stopped and the session accepts a new message;\nthe stopped question is discarded. ``stopped`` is false when nothing was running.",
+        "operationId": "stop_turn_v1_sessions__session_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Turn",
         "tags": [
           "v1"
         ]

@@ -73,6 +73,7 @@ def _now() -> str:
 
 class FakeApi:
     def __init__(self, *, environment: str = "local", tokens_per_compaction: int = 10_000) -> None:
+        self.stops: list[str] = []  # sessions a Stop was sent for
         self.environment = environment
         self.tokens: dict[str, str] = {}  # token -> user
         self.sessions: dict[str, dict[str, Any]] = {}
@@ -80,6 +81,7 @@ class FakeApi:
         self.feedback: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []
         self.violations: list[str] = []
+        self.downloads: list[tuple[str, str]] = []  # (request_id, format) of result downloads
         self.tokens_per_compaction = tokens_per_compaction
         self._ids = itertools.count(1)
 
@@ -240,6 +242,19 @@ class FakeApi:
             return events[:2] + [("error", {"code": status, "message": msg, "request_id": rid}),
                                  ("done", {"request_id": rid, "status": status, "context_tokens": 300})]
         out = self._answer(sid, question)
+        if "all products" in q:  # a long answer: 10-row preview, then the offer of every row in Excel
+            out["payload"] = long_payload(out["request_id"], out["answer"])
+            s["turns"][-1]["rows"] = LONG_ROWS
+        if q in ("yes", "give me all the data in excel"):
+            offered = next((t for t in reversed(s["turns"][:-1]) if t.get("rows")), None)
+            if offered:
+                out["answer"] = f"Here are all {len(offered['rows'])} rows as an Excel file."
+                out["payload"] = {"payload_version": "1.0", "status": "answer", "request_id": out["request_id"], "blocks": [
+                    {"type": "text", "markdown": out["answer"]},
+                    {"type": "file", "file_id": offered["request_id"], "format": "xlsx",
+                     "file_name": f"results-{offered['request_id']}.xlsx", "source": "result",
+                     "request_id": offered["request_id"], "row_count": len(offered["rows"]),
+                     "download_url": f"/v1/sessions/{sid}/results/{offered['request_id']}/download?format=xlsx"}]}
         return events + [("answer", out), ("done", {"request_id": out["request_id"], "status": "answered",
                                                     "context_tokens": s["context_tokens"]})]
 
@@ -325,6 +340,9 @@ class FakeApi:
                                              if pending else None})
         if action == "messages" and method == "POST":
             return self._sse(request, self._run(sid, body["text"]))
+        if action == "stop" and method == "POST":
+            self.stops.append(sid)
+            return self._json(request, 200, {"stopped": True})
         if action == "resume":
             if not s.get("pending"):
                 return self._error(request, 409, "nothing_to_resume", "This session is not waiting for an answer.")
@@ -353,6 +371,14 @@ class FakeApi:
                 "intent": "analytics", "status": "answered" if turn.get("rows") else None,
                 "latency_ms": turn.get("latency_ms"), "calls": calls,
                 "api": log_doc.get("api") or [], "log": log_doc})
+        if action == "results" and len(rest) == 3 and rest[2] == "download":
+            turn = next((t for t in s["turns"] if t["request_id"] == rest[1] and t.get("rows")), None)
+            if turn is None:
+                return self._error(request, 404, "not_found", "Not found.")
+            fmt_ = request.url.params.get("format", "csv")
+            self.downloads.append((rest[1], fmt_))
+            return httpx.Response(200, content=b"PK fake workbook" if fmt_ == "xlsx" else b"a,b\n", request=request,
+                                  headers={"content-disposition": f'attachment; filename="{rest[1]}.{fmt_}"'})
         if action == "results":
             turn = next((t for t in s["turns"] if t["request_id"] == rest[1] and t.get("rows")), None)
             if turn is None:
@@ -385,6 +411,23 @@ class FakeApi:
             return self._json(request, 201, {"request_id": body["request_id"], "rating": body["rating"],
                                              "comment": body.get("comment")})
         return self._error(request, 404, "not_found", "Not found.")
+
+
+LONG_ROWS = [[f"0000000000001{i:05d}", 10.0 + i] for i in range(25)]
+
+
+def long_payload(rid: str, answer: str) -> dict[str, Any]:
+    """What the API sends for a 25-row answer: the words first, a 10-row table, then the Excel offer."""
+    cols = [{"key": "agreement_prod_num", "label": "Product", "value_type": "string", "semantic_type": "id"},
+            {"key": "agreement_derived_ea_amount", "label": "Price per each", "value_type": "decimal",
+             "semantic_type": "currency"}]
+    rows = [[{"v": a, "d": a}, {"v": b, "d": f"{b:.2f}"}] for a, b in LONG_ROWS[:10]]
+    return {"payload_version": "1.0", "status": "answer", "request_id": rid, "blocks": [
+        {"type": "text", "markdown": answer},
+        {"type": "table", "title": None, "columns": cols, "rows": rows, "row_count_shown": 10, "total_rows": 25,
+         "truncated": True},
+        {"type": "notice", "level": "info", "code": "MORE_ROWS", "title": "More rows available",
+         "message": "This result has 25 rows and the chat shows the first 10. Would you like all 25 rows in Excel?"}]}
 
 
 def days_ago(n: int) -> str:

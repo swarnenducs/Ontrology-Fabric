@@ -106,3 +106,25 @@ class StubLLM:
 
     async def ainvoke(self, prompt_name: str, payload: Any, output_model: type | None = None) -> Any:
         return self.invoke(prompt_name, payload, output_model)
+
+    # -- agent steps (tool calling) ------------------------------------------------------
+    def step(self, prompt_name: str, payload: Any, history: list[Any], tools: list[Any]) -> Any:
+        """One agent step. A scripted response is the tool calls to make: ``{"name", "args"}`` or a list of
+        them (or a callable ``(prompt_name, {**payload, "history": history})`` returning that)."""
+        from langchain_core.messages import AIMessage
+
+        self.calls.append(StubCall(prompt_name, {**payload, "history": list(history)}, None))
+        queue = self._scripts[prompt_name]
+        response = queue.popleft() if queue else self.default
+        if response is None:
+            raise AssertionError(f"StubLLM: no scripted step for {prompt_name!r}")
+        if callable(response):
+            response = response(prompt_name, {**payload, "history": list(history)})
+        if response == Fail.TIMEOUT:
+            raise StubLLMTimeout(f"{prompt_name}: timeout (injected)")
+        if response == Fail.RATE_LIMIT:
+            raise StubLLMRateLimited()
+        calls = response if isinstance(response, list) else [response]
+        n = len(self.calls)
+        return AIMessage(content="", tool_calls=[
+            {"name": c["name"], "args": dict(c.get("args") or {}), "id": f"call_{n}_{i}"} for i, c in enumerate(calls)])

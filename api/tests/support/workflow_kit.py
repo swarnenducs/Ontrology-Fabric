@@ -39,6 +39,11 @@ def intent_for(question: str) -> dict[str, Any]:
         return {"intent": "describe_object", "confidence": 0.95}
     if "discount comparison" in q:
         return {"intent": "procedure_call", "confidence": 0.95}
+    if "email" in q or " mail" in q:
+        return {"intent": "draft_email", "target_ref": "T-1", "confidence": 0.95}
+    if "key points" in q or "simple terms" in q or "show me the sql" in q:
+        return {"intent": "explain_previous", "target_ref": "T-1",
+                "focus": "sql" if "sql" in q else "all", "confidence": 0.95}
     if "what can you do" in q or "what data" in q:
         return {"intent": "help", "confidence": 0.95}
     if ("last response" in q or "previous answer" in q or "achive" in q or "achieve the last" in q
@@ -91,6 +96,23 @@ def _default(name: str, payload: dict[str, Any]) -> Any:
         return {"summary_text": "The user looked at agreement prices.", "questions": [t["question"] for t in payload["turns"]],
                 "objects_used": ["dbo.fact_agreement_item"], "metrics": [], "key_findings": [], "files": payload["files"],
                 "not_documented_requests": [], "clarifications": []}
+    if name == "EXPLAIN_TURN_PROMPT":
+        return {"headline": "The answer lists the agreement prices for each product.",
+                "key_points": [f"{payload['row_count']} products are priced on the agreement."],
+                "how_it_was_worked_out": ["I used the agreement prices on file and left out cancelled lines."],
+                "keep_in_mind": ["These figures come from the test copy of the data."], "next_questions": []}
+    if name == "DRAFT_EMAIL_PROMPT":
+        return {"subject": "Agreement prices", "recipient": None, "greeting": "Hi team,",
+                "body": [f"{payload['row_count']} products are priced on the agreement."],
+                "key_figures": [], "closing": "Happy to walk through the details."}
+    if name == "ANALYST_AGENT_PROMPT":  # one query, then finish with it
+        ran = any(getattr(m, "type", "") == "tool" for m in payload.get("history", []))
+        if not ran:
+            return {"name": "run_query", "args": {"sql": SQL, "purpose": "agreement prices"}}
+        return {"name": "finish", "args": {"status": "answered", "query_id": "Q1",
+                                           "summary": "Agreement prices per product."}}
+    if name == "RESULT_REVIEW_PROMPT":
+        return {"answers_question": True}
     if name == "CONTEXT_COMPACTION_PROMPT":
         return {"running_summary": f"Earlier: {len(payload['turns'])} messages about agreement prices.", "questions": [],
                 "objects_used": [], "filters": [], "clarifications": [], "key_numbers": [], "files": [], "open_threads": []}

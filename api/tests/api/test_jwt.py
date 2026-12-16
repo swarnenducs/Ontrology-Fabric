@@ -59,7 +59,8 @@ def v1_requests(api: ApiKit) -> list[tuple[str, str]]:
 @PR
 def test_jwt01_every_v1_route_needs_a_token(env_api: ApiKit) -> None:
     routes = v1_requests(env_api)
-    assert len(routes) == 15  # includes results download
+    assert len(routes) == 17  # includes results download, the per-turn call log and stop
+    assert any(m == "GET" and "/turns/" in p for m, p in routes)  # GET /v1/sessions/{sid}/turns/{rid}
     for method, path in routes:
         assert_401(env_api.client.request(method, path, json={}))
 

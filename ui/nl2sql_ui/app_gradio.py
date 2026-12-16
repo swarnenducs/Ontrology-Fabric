@@ -50,7 +50,7 @@ def new_state() -> dict[str, Any]:
             "query": "", "selected": None, "card": "_Select a session to see its summary._", "as_of": None,
             "api_ok": None, "mcp_ok": None, "selected_request_id": None, "request_choices": [],
             "ui_env": "Local", "api_base_url": None, "request_url_hits": {}, "live_api_hits": [],
-            "request_log_cache": {}, "connected": None}
+            "request_log_cache": {}, "connected": None, "running": None}
 
 
 def empty_details() -> dict[str, Any]:
@@ -103,10 +103,12 @@ class UiController:
         log.exception("UI handler failed")
         return "Something went wrong in the app. Please try again."
 
-    def render(self, state: dict[str, Any], *, clear_input: bool = False) -> tuple:
+    def render(self, state: dict[str, Any], *, clear_input: bool = False, input_text: str | None = None) -> tuple:
         d = state["details"]
         pending = state.get("pending") or {}
         options = [str(o) for o in (pending.get("options") or [])][:MAX_OPTIONS]
+        if not pending:  # one-click replies to an offer in the last answer ("Yes, all 250 rows in Excel")
+            options = [q["label"] for q in state.get("quick_replies") or []][:MAX_OPTIONS]
         buttons = [gr.update(value=options[i], visible=True) if i < len(options) else gr.update(visible=False)
                    for i in range(MAX_OPTIONS)]
         api_env = (state.get("environment") or ("local" if self.s.is_local else "azure")).upper()
@@ -128,7 +130,9 @@ class UiController:
             base_url=self._base_url(state), hits=state.get("live_api_hits") or [],
             connected=state.get("connected") if state.get("connected") is not None else state.get("api_ok"))
         return (
-            copy.deepcopy(state["chat"]), state, gr.update(value="") if clear_input else gr.update(), *buttons,
+            copy.deepcopy(state["chat"]), state,
+            gr.update(value=input_text) if input_text is not None else gr.update(value="") if clear_input
+            else gr.update(), *buttons,
             gr.update(value={"headers": d["headers"], "data": d["rows"]} if d["headers"] else None),
             d["note"], d["sql"], d["trace"], d.get("calls") or "",
             gr.update(choices=state.get("request_choices") or [], value=state.get("selected_request_id")),
@@ -170,6 +174,25 @@ class UiController:
             folder = self.download_root / uuid.uuid4().hex
             folder.mkdir(parents=True)
             path = folder / download_name(f, got.file_name)
+            path.write_bytes(got.content)
+            state["downloads"].append(str(path))
+
+    def _download_results(self, client: ApiClient, state: dict[str, Any], data: dict[str, Any]) -> None:
+        """``file`` blocks with ``source: "result"`` (every row of an earlier table) come from the result
+        download endpoint, not from ``/v1/exports``; save them under Downloads like report files."""
+        for b in (data.get("payload") or {}).get("blocks") or []:
+            if b.get("type") != "file" or b.get("source") != "result" or not b.get("request_id"):
+                continue
+            file_format = b.get("format") or "xlsx"
+            try:
+                got = client.result_download(state["session_id"], b["request_id"], file_format)
+            except Exception as exc:  # noqa: BLE001 - the chat says what went wrong
+                state["chat"].append(fmt.error_message(self.problem(exc)))
+                continue
+            folder = self.download_root / uuid.uuid4().hex
+            folder.mkdir(parents=True)
+            path = folder / download_name({"format": file_format, "file_name": b.get("file_name")},
+                                          b.get("file_name") or got.file_name)
             path.write_bytes(got.content)
             state["downloads"].append(str(path))
 
@@ -300,10 +323,12 @@ class UiController:
                 res = None
             if res is not None:
                 d.update(headers=res.get("columns") or d["headers"], rows=res.get("rows") or d["rows"],
-                         note=fmt.results_note(res), sql=res.get("sql") or d["sql"])
+                         note=fmt.results_note(res), sql=res.get("sql") or d["sql"], result_rid=result_rid)
                 state["as_of"] = res.get("data_through") or res.get("as_of") or state.get("as_of")
         if not d.get("headers") and prev.get("headers"):
             d.update(headers=prev["headers"], rows=prev.get("rows") or [], note=prev.get("note") or "")
+        if not d.get("result_rid") and prev.get("result_rid") and d.get("headers") == prev.get("headers"):
+            d["result_rid"] = prev["result_rid"]
         if not d.get("sql") and prev.get("sql"):
             d["sql"] = prev["sql"]
         if not (d.get("trace") or "").strip() or d.get("trace", "").startswith("_Ask a question"):
@@ -406,6 +431,9 @@ class UiController:
         labels: list[str] = []
         resuming = state.get("pending") is not None
         state["pending"] = None
+        state["quick_replies"] = []
+        # What Stop needs: the question to give back, and where this turn's messages start.
+        state["running"] = {"text": text, "at": progress_at}
         yield self.render(state, clear_input=True)
         try:
             client = self.client(request, state)
@@ -461,6 +489,8 @@ class UiController:
                     if event == "answer":
                         self._details(client, state, data)
                         self._download(client, data.get("files") or [], state)
+                        self._download_results(client, state, data)
+                        state["quick_replies"] = fmt.quick_replies(data.get("payload"))
                         state["live_api_hits"] = fmt.format_url_hits(client.url_hits)
                         self._apply_calls(client, state, data, ui_respond=ui_respond)
                     else:
@@ -475,14 +505,47 @@ class UiController:
             state["chat"].append(fmt.error_message(self.problem(exc)))
             if isinstance(exc, ApiError) and exc.code == "nothing_to_resume":
                 state["pending"] = None
+        state["running"] = None
         yield self.render(state)
 
+    def stop(self, state: dict[str, Any], request: Any = None) -> tuple:
+        """The Stop button (Gradio has already cancelled the running ``send``): stop the turn on the server,
+        drop its half-finished messages, and put the question back in the box to edit."""
+        run = state.get("running")
+        if not run:
+            return self.render(state)
+        state["running"] = None
+        if state.get("session_id"):
+            try:
+                self.client(request, state).stop(state["session_id"])
+            except Exception as exc:  # noqa: BLE001 - the turn may already have ended; nothing to undo
+                log.info("stop not confirmed: %s", type(exc).__name__)
+        at = run["at"]
+        chat = state["chat"]
+        if len(chat) == at + 1 and at >= 1 and chat[at - 1].get("role") == "user":  # no reply arrived yet
+            del chat[at - 1:]
+        state["pending"] = None  # a stopped answer to a clarification discards that question too
+        gr.Info("Stopped. Edit your question and send it again.")
+        return self.render(state, input_text=run["text"])
+
+    def edit(self, index: int, value: str, state: dict[str, Any], request: Any = None) -> Iterator[tuple]:
+        """A sent question edited in the chat: keep the history as it was and ask the edited question."""
+        text = (value if isinstance(value, str) else str(value or "")).strip()
+        if state.get("running") or not text:
+            yield self.render(state)
+            return
+        yield from self.send(text, state, request)
+
     def clarify(self, index: int, state: dict[str, Any], request: Any = None) -> Iterator[tuple]:
-        options = (state.get("pending") or {}).get("options") or []
+        """An option button: a clarification answer, or else a quick reply to the last answer's offer."""
+        if state.get("pending"):
+            options = [str(o) for o in (state["pending"].get("options") or [])]
+        else:
+            options = [q["text"] for q in state.get("quick_replies") or []]
         if index >= len(options):
             yield self.render(state)
             return
-        yield from self.send(str(options[index]), state, request)
+        yield from self.send(options[index], state, request)
 
     def new_chat(self, state: dict[str, Any], request: Any = None) -> tuple:
         keep = {k: state.get(k) for k in ("environment", "user", "query", "history", "selected", "card",
@@ -512,7 +575,7 @@ class UiController:
                 text = "The session had no questions, so there is nothing to summarize."
             else:
                 text = "The summary could not be written yet; it will be retried and appear in the history."
-            state["chat"].append({"role": "assistant", "content": text, "metadata": {"title": "Session ended"}})
+            state["chat"].append({"role": "assistant", "content": text})
             state["selected"] = state["session_id"]
             state["pending"] = None
             self._refresh_history(client, state)
@@ -531,8 +594,28 @@ class UiController:
             out = client.export(state["session_id"], file_format)
             self._download(client, out["files"], state)
             state["chat"].append({"role": "assistant", "content": (out.get("message") or "Your report is ready.")
-                                  + "\n\nThe file is in the **Downloads** tab.", "metadata": {"title": "Export"}})
+                                  + "\n\nThe file is in the **Downloads** tab."})
             self._refresh_history(client, state)
+        except Exception as exc:  # noqa: BLE001
+            state["chat"].append(fmt.error_message(self.problem(exc)))
+        return self.render(state)
+
+    def download_result(self, file_format: str, state: dict[str, Any], request: Any = None) -> tuple:
+        """CSV / Excel of the latest answer's full result (``GET …/results/{id}/download``) into Downloads."""
+        rid = (state.get("details") or {}).get("result_rid")
+        if not state.get("session_id") or not rid:
+            state["chat"].append(fmt.error_message("Ask a question that returns a table first."))
+            return self.render(state)
+        try:
+            got = self.client(request, state).result_download(state["session_id"], rid, file_format)
+            folder = self.download_root / uuid.uuid4().hex
+            folder.mkdir(parents=True)
+            path = folder / download_name({"format": file_format, "file_name": got.file_name}, got.file_name)
+            path.write_bytes(got.content)
+            state["downloads"].append(str(path))
+            state["chat"].append({"role": "assistant", "content":
+                                  f"Your {'Excel' if file_format == 'xlsx' else 'CSV'} file is ready under "
+                                  "**Details ▸ Downloads**."})
         except Exception as exc:  # noqa: BLE001
             state["chat"].append(fmt.error_message(self.problem(exc)))
         return self.render(state)
@@ -542,7 +625,7 @@ class UiController:
         try:
             self._refresh_history(self.client(request, state), state)
         except Exception as exc:  # noqa: BLE001
-            state["card"] = f"⚠️ {self.problem(exc)}"
+            state["card"] = f"**Problem:** {self.problem(exc)}"
         return self.render(state)
 
     def select(self, session_id: str | None, state: dict[str, Any], request: Any = None) -> tuple:
@@ -551,7 +634,7 @@ class UiController:
             try:
                 state["card"] = fmt.session_card(self.client(request, state).get_session(session_id))
             except Exception as exc:  # noqa: BLE001
-                state["card"] = f"⚠️ {self.problem(exc)}"
+                state["card"] = f"**Problem:** {self.problem(exc)}"
         return self.render(state)
 
     def resume_selected(self, state: dict[str, Any], request: Any = None) -> tuple:
@@ -577,7 +660,7 @@ class UiController:
             ctx = client.context(sid)
             state["context"], state["compactions"] = ctx, ctx.get("compaction_count", 0)
         except Exception as exc:  # noqa: BLE001
-            state["card"] = f"⚠️ {self.problem(exc)}"
+            state["card"] = f"**Problem:** {self.problem(exc)}"
         return self.render(state, clear_input=True)
 
     def like(self, state: dict[str, Any], index: Any, liked: Any, request: Any = None) -> None:
@@ -596,49 +679,71 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
     ui = controller or UiController(settings)
     with gr.Blocks(title=settings.UI_TITLE, analytics_enabled=False, delete_cache=(3600, 3600)) as demo:
         state = gr.State(new_state())
-        with gr.Sidebar(label="History", open=True, width=340):
+        # Copilot / Claude-style layout: history on the left, one centred conversation column with the
+        # composer under it; answers show their table inline; everything technical sits in collapsed panels.
+        with gr.Sidebar(label="History", open=True, width=320, elem_classes=["side"]):
             new_btn = gr.Button("+ New chat", variant="primary")
-            query = gr.Textbox(placeholder="Search summaries", show_label=False, container=False)
-            history = gr.Radio(choices=[], label="Sessions", info="✓ final · ◐ provisional · ⏳ summary pending")
-            gr.Markdown("**Selected session**")
-            card = gr.Markdown(buttons=["copy"])
-            resume_btn = gr.Button("Resume this session")
+            query = gr.Textbox(placeholder="Search past conversations", show_label=False, container=False)
+            history = gr.Radio(choices=[], label="Recent", info="✓ final · ◐ provisional · ○ summary pending",
+                               elem_classes=["history"])
+            with gr.Accordion("Selected conversation", open=True):
+                card = gr.Markdown(buttons=["copy"])
+                resume_btn = gr.Button("Resume this conversation", size="sm")
             meter = gr.Markdown(elem_classes=["context-meter"])
-        header = gr.Markdown(elem_classes=["app-header"])
-        with gr.Row(elem_classes=["env-picker"]):
-            env_picker = gr.Dropdown(choices=list(ui.s.env_urls()), value="Local", label="Environment",
-                                     info="Local / Dev / Prod", scale=3)
-            connect_btn = gr.Button("Connect", variant="secondary", scale=1)
-        api_activity = gr.Markdown("_Select an environment and click **Connect**._",
-                                   elem_classes=["api-activity"])
-        chatbot = gr.Chatbot(label="Chat", height=520, layout="bubble", buttons=["copy", "copy_all"],
-                             placeholder="Ask about prices, revenue, margins or contracts on the Gold layer.")
-        with gr.Row():
-            option_buttons = [gr.Button(visible=False, size="sm", variant="secondary") for _ in range(MAX_OPTIONS)]
-        with gr.Row():
-            msg = gr.Textbox(placeholder="Ask a question…", show_label=False, scale=6, container=False)
-            send_btn = gr.Button("Send", variant="primary", scale=1)
-        with gr.Row():
-            ppt_btn = gr.Button("Export PPT", size="sm")
-            pdf_btn = gr.Button("Export PDF", size="sm")
-            end_btn = gr.Button("End session", size="sm", variant="stop")
-        gr.Examples(examples=fmt.EXAMPLE_QUESTIONS, inputs=[msg], label="Examples")
-        with gr.Tabs():
-            with gr.Tab("Results"):
-                results = gr.Dataframe(interactive=False, wrap=True, max_height=420)
-                results_note = gr.Markdown()
-            with gr.Tab("SQL"):
-                sql = gr.Code(language="sql", interactive=False, label="T-SQL")
-            with gr.Tab("Grounding trace"):
-                trace = gr.Markdown()
-            with gr.Tab("API calls"):
-                calls = gr.Markdown()
-            with gr.Tab("Request logs"):
-                request_picker = gr.Dropdown(label="Request in this chat", choices=[], interactive=True,
-                                             info="Each ask gets a UUID (req …). Pick one to inspect its JSON log.")
-                request_log = gr.Code(language="json", interactive=False, label="Application log JSON")
-            with gr.Tab("Downloads"):
-                downloads = gr.File(file_count="multiple", interactive=False, label="Exported files")
+            with gr.Accordion("Connection & diagnostics", open=False):
+                env_picker = gr.Dropdown(choices=list(ui.s.env_urls()), value="Local", label="Environment",
+                                         info="Local / Dev / Prod")
+                connect_btn = gr.Button("Connect", variant="secondary", size="sm")
+                api_activity = gr.Markdown("_Select an environment and click **Connect**._",
+                                           elem_classes=["api-activity"])
+        with gr.Column(elem_classes=["main-col"]):
+            header = gr.Markdown(elem_classes=["app-header"])
+            chatbot = gr.Chatbot(
+                label="Chat", show_label=False, height=640, layout="bubble", buttons=["copy", "copy_all"],
+                editable="user",
+                elem_classes=["chat"], group_consecutive_messages=False,
+                placeholder="### How can I help with pricing today?\n"
+                            "Ask about agreement prices, customers, revenue, margins or discounts. "
+                            "I answer from the documented Gold Layer data and show the table under the answer.",
+                examples=[{"text": q, "display_text": label} for label, q in fmt.STARTER_QUESTIONS])
+            with gr.Row(elem_classes=["options"]):
+                option_buttons = [gr.Button(visible=False, size="sm", variant="secondary")
+                                  for _ in range(MAX_OPTIONS)]
+            with gr.Group(elem_classes=["composer"]):
+                with gr.Row(equal_height=True):
+                    msg = gr.Textbox(placeholder="Ask a pricing question, or: “explain that”, “key points”, "
+                                                 "“draft an email to my manager”…",
+                                     show_label=False, scale=8, container=False, lines=1, max_lines=6)
+                    send_btn = gr.Button("Send", variant="primary", scale=1, min_width=90)
+                    stop_btn = gr.Button("Stop", variant="stop", scale=1, min_width=90, visible=False)
+            with gr.Row(elem_classes=["actions"]):
+                ppt_btn = gr.Button("Export PPT", size="sm")
+                pdf_btn = gr.Button("Export PDF", size="sm")
+                end_btn = gr.Button("End session", size="sm")
+            with gr.Accordion("More example questions", open=False):
+                gr.Examples(examples=fmt.EXAMPLE_QUESTIONS, inputs=[msg], label=None)
+            with gr.Accordion("Details: full results, SQL, data sources and diagnostics", open=False,
+                              elem_classes=["details"]):
+                with gr.Tabs():
+                    with gr.Tab("Results"):
+                        results = gr.Dataframe(interactive=False, wrap=True, max_height=420)
+                        results_note = gr.Markdown()
+                        with gr.Row():
+                            csv_btn = gr.Button("Download CSV", size="sm")
+                            xlsx_btn = gr.Button("Download Excel", size="sm")
+                    with gr.Tab("SQL"):
+                        sql = gr.Code(language="sql", interactive=False, label="T-SQL")
+                    with gr.Tab("Data sources & rules"):
+                        trace = gr.Markdown()
+                    with gr.Tab("API calls"):
+                        calls = gr.Markdown()
+                    with gr.Tab("Request logs"):
+                        request_picker = gr.Dropdown(
+                            label="Request in this chat", choices=[], interactive=True,
+                            info="Each ask gets a UUID (req …). Pick one to inspect its JSON log.")
+                        request_log = gr.Code(language="json", interactive=False, label="Application log JSON")
+                    with gr.Tab("Downloads"):
+                        downloads = gr.File(file_count="multiple", interactive=False, label="Files")
 
         outputs = [chatbot, state, msg, *option_buttons, results, results_note, sql, trace, calls,
                    request_picker, request_log, downloads, meter, history, card, header, env_picker,
@@ -649,6 +754,18 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
 
         def send(text, st, request: gr.Request):
             yield from ui.send(text, st, request)
+
+        def stop(st, request: gr.Request):
+            return ui.stop(st, request)
+
+        def edit(st, data: gr.EditData, request: gr.Request):
+            yield from ui.edit(data.index, data.value, st, request)
+
+        def show_running():
+            return gr.update(visible=False), gr.update(visible=True)
+
+        def show_idle():
+            return gr.update(visible=True), gr.update(visible=False)
 
         def change_env(env, st, request: gr.Request):
             return ui.change_env(env, st, request)
@@ -687,11 +804,38 @@ def build(settings: Settings, controller: UiController | None = None) -> gr.Bloc
         def like(st, data: gr.LikeData, request: gr.Request):
             ui.like(st, data.index, data.liked, request)
 
+        def result_file(file_format: str):
+            def handler(st, request: gr.Request):
+                return ui.download_result(file_format, st, request)
+            return handler
+
+        def pick_example(data: gr.SelectData):
+            value = data.value
+            return (value.get("text") if isinstance(value, dict) else str(value or "")) or ""
+
         demo.load(load, [state], outputs, api_name="load")
-        send_btn.click(send, [msg, state], outputs, api_name="send")
-        msg.submit(send, [msg, state], outputs, api_name="submit")
-        for i, b in enumerate(option_buttons):
-            b.click(clarify_handler(i), [state], outputs, api_name=f"clarify_{i}")
+        # A starter chip in the empty chat asks its question straight away.
+        answering = [  # every event that streams an answer; Stop cancels whichever is running
+            chatbot.example_select(pick_example, None, [msg], api_name="pick_example", api_visibility="private").then(
+                send, [msg, state], outputs, api_name="send_example", api_visibility="private"),
+            send_btn.click(send, [msg, state], outputs, api_name="send"),
+            msg.submit(send, [msg, state], outputs, api_name="submit"),
+            chatbot.edit(edit, [state], outputs, api_name="edit_question", api_visibility="private"),
+            *[b.click(clarify_handler(i), [state], outputs, api_name=f"clarify_{i}")
+              for i, b in enumerate(option_buttons)],
+        ]
+        # While an answer streams, Send turns into Stop (separate listeners on the same triggers).
+        for n, trigger in enumerate([chatbot.example_select, send_btn.click, msg.submit, chatbot.edit,
+                                     *[b.click for b in option_buttons]]):
+            trigger(show_running, None, [send_btn, stop_btn], queue=False, api_name=f"show_stop_{n}",
+                    api_visibility="private")
+        for n, event in enumerate(answering):
+            event.then(show_idle, None, [send_btn, stop_btn], queue=False, api_name=f"show_send_{n}",
+                       api_visibility="private")
+        stop_btn.click(stop, [state], outputs, cancels=answering, api_name="stop").then(
+            show_idle, None, [send_btn, stop_btn], queue=False, api_name="show_send_stop", api_visibility="private")
+        csv_btn.click(result_file("csv"), [state], outputs, api_name="download_csv")
+        xlsx_btn.click(result_file("xlsx"), [state], outputs, api_name="download_xlsx")
         new_btn.click(new_chat, [state], outputs, api_name="new_chat")
         chatbot.clear(new_chat, [state], outputs, api_visibility="private")  # the bin icon = New chat (the API session stays in history)
         end_btn.click(end_session, [state], outputs, api_name="end_session")

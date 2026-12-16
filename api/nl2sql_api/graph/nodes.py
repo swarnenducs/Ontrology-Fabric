@@ -10,13 +10,14 @@ never from the model's own text, so the grounding trace shows what actually ran.
 from __future__ import annotations
 
 import base64
+import json
 import hashlib
 import logging
 import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langchain_core.runnables import RunnableConfig
@@ -24,7 +25,9 @@ from langgraph.types import interrupt
 
 from nl2sql_api.config import Settings
 from nl2sql_api.graph.answer_payload import (
+    CHAT_TABLE_ROWS,
     blocks_from_result,
+    column_label,
     file_block,
     make_payload,
     notice_block,
@@ -41,6 +44,10 @@ from nl2sql_api.graph.context import (
 )
 from nl2sql_api.graph import flow_logging
 from nl2sql_api.graph.followup_routing import (
+    accepts_full_results_offer,
+    asks_breakdown,
+    check_export_decision,
+    clear_export_request,
     columns_cover_metric_ask,
     is_pure_result_op,
     merge_router_decision,
@@ -50,6 +57,7 @@ from nl2sql_api.graph.mcp_gateway import McpError, McpGateway
 from nl2sql_api.graph.results import ResultStore, ResultStoreError
 from nl2sql_api.graph.state import TURN_DEFAULTS, GraphState, TurnResult
 from nl2sql_api.graph.store import TurnStore
+from nl2sql_api.llm_errors import is_auth_failure, is_rate_limited
 from nl2sql_api.graph.tokens import TokenCounter
 from nl2sql_api.paths import path_segment
 from nl2sql_api.prompts.models import GroundingTrace
@@ -132,6 +140,39 @@ def _top_n_from_question(q: str) -> int:
     return 1
 
 
+_SQL_TOP = re.compile(r"\bTOP\s*\(?\s*(\d+)\s*\)?", re.IGNORECASE)
+REVIEW_SAMPLE_ROWS = 15  # rows the result reviewer sees
+SELF_LIMIT_MIN = 50  # a TOP at least this large that the result fills is treated as a cut-off
+
+
+def result_problems(question: str, sql: str, columns: list[str], rows: list[list[Any]],
+                    row_count: int) -> list[tuple[str, str]]:
+    """Cheap checks that a result has the shape the question needs: ``[(problem, fix_hint), ...]``.
+
+    They look at shape only (repeats, a self-imposed limit), never at whether the figures are right.
+    """
+    problems: list[tuple[str, str]] = []
+    if len(columns) == 1 and len(rows) >= 3:
+        distinct = {repr(r[0]) if r else "" for r in rows}
+        if len(distinct) * 2 <= len(rows):
+            problems.append((
+                f"The result repeats the same {len(distinct)} values across {row_count:,} rows instead of "
+                "listing each value once.",
+                "Select the distinct values, or group by the value and count the rows behind each one."))
+    asked = {int(n) for n in re.findall(r"\d+", question)}
+    wants_top_n = re.search(r"\b(top|first|last|sample|limit)\b", question, re.IGNORECASE)
+    for m in _SQL_TOP.finditer(sql or ""):
+        n = int(m.group(1))
+        # Small limits serve superlatives ("the highest price" is TOP 1); only a large cap cuts a list short.
+        if row_count == n and n >= SELF_LIMIT_MIN and n not in asked and not wants_top_n:
+            problems.append((
+                f"The query stopped at its own limit of {n:,} rows, which the question did not ask for, so "
+                "the result may be cut short.",
+                "Remove the TOP limit; the system applies its own row cap."))
+            break
+    return problems
+
+
 def _norm_col_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (name or "").lower())
 
@@ -203,10 +244,219 @@ def _top_rows(rows: list[list[Any]], col_index: int, *, n: int = 1,
 
 
 def _format_result_row(columns: list[str], row: list[Any], *, prefer: str | None = None) -> str:
+    """One result row for a business reader: ``Label: value`` pairs, the preferred column first."""
     pairs = [(c, v) for c, v in zip(columns, row) if v is not None]
     if prefer:
         pairs.sort(key=lambda cv: (0 if cv[0] == prefer else 1, columns.index(cv[0]) if cv[0] in columns else 99))
-    return ", ".join(f"{c}={v!r}" for c, v in pairs)
+    return ", ".join(f"{column_label(c)}: {v}" for c, v in pairs)
+
+
+# ------------------------------------------------------------------ business explanations and emails
+# Explanations and emails are written for pricing analysts (plain business language). The model only words
+# facts that code collected from the stored turn; code then checks the wording before it is shown.
+
+_TECH_TERMS = re.compile(
+    r"\b(?:dbo|ml_pricing)\.\w+|\b(?:fact|dim|gld|vw|usp|xref)_\w+|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b"
+    r"|\bSELECT\b|\bJOIN\b|\bWHERE\b|\bSQL\b")
+_NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
+EXPLAIN_PREVIEW_ROWS = 15
+TECHNICAL_ASK = re.compile(r"\b(sql|query|queries|technical|table names?|columns?|schema|joins?)\b", re.I)
+
+
+def _object_business_name(obj: str) -> str:
+    """``dbo.fact_agreement_item`` -> ``agreement item``: what a business reader calls the data."""
+    name = obj.rsplit(".", 1)[-1]
+    name = re.sub(r"^(fact|dim|gld|vw|xref|usp)_", "", name, flags=re.I)
+    return re.sub(r"[_\s]+", " ", name).strip().lower()
+
+
+def business_facts(turn: dict[str, Any], data_mode: str) -> list[str]:
+    """Facts about an earlier turn for EXPLAIN / EMAIL prompts. Technical items are labelled so the model
+    translates them; nothing here is shown to the user verbatim."""
+    trace = turn.get("trace") if isinstance(turn.get("trace"), dict) else {}
+    facts: list[str] = []
+    objects = list(dict.fromkeys((trace.get("objects") or []) + (turn.get("objects") or [])))
+    if objects:
+        facts.append("Business data used: " + ", ".join(_object_business_name(o) for o in objects) + ".")
+    metrics = list(dict.fromkeys((trace.get("metrics") or []) + (turn.get("metrics") or [])))
+    if metrics:
+        facts.append("Measure: " + ", ".join(m.replace("_", " ") for m in metrics) + ".")
+    for f in trace.get("formulas") or []:
+        facts.append(f"Calculation (technical, explain in business words): {f}")
+    for f in trace.get("filters") or []:
+        facts.append(f"Rule applied (technical, explain in business words): {f}")
+    as_of = trace.get("as_of") or turn.get("as_of")
+    if as_of:
+        facts.append(f"Figures are as of {as_of}.")
+    if turn.get("row_count") is not None:
+        facts.append(f"The answer covered {turn['row_count']} line(s) of data.")
+    if turn.get("truncated") or trace.get("truncated"):
+        facts.append("Only the first lines were shown in the chat (preview); the full list is downloadable.")
+    mode = trace.get("data_mode") or data_mode
+    facts.append("The figures come from the local test copy of the data (synthetic), not live figures."
+                 if mode == "local_mirror" else "The figures come from the live Fabric Gold data.")
+    attempts = int(turn.get("attempt_count") or 0)
+    if attempts > 1:
+        facts.append(f"The calculation was checked and corrected automatically {attempts - 1} time(s) "
+                     "before the answer was produced.")
+    if turn.get("validation_issues"):
+        facts.append(f"{len(turn['validation_issues'])} data-quality warning(s) were noted on the calculation.")
+    for c in trace.get("caveats") or []:
+        facts.append(f"Caveat: {c}")
+    return facts
+
+
+def _numbers(text: str) -> list[str]:
+    return [m.group(0).replace(",", "") for m in _NUMBER.finditer(text or "")]
+
+
+def _number_supported(n: str, sources: set[str]) -> bool:
+    if n in sources:
+        return True
+    try:
+        value = float(n)
+    except ValueError:
+        return False
+    if value.is_integer() and 0 <= value <= 10:  # counts and list numbering ("3 products", "2 steps")
+        return True
+    decimals = len(n.split(".", 1)[1]) if "." in n else 0
+    for s in sources:
+        try:
+            if round(float(s), decimals) == round(value, decimals):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def wording_problems(text: str, source_text: str) -> list[str]:
+    """Why a business write-up cannot be shown: invented numbers or technical identifiers."""
+    problems = []
+    sources = set(_numbers(source_text))
+    invented = sorted({n for n in _numbers(text) if not _number_supported(n, sources)})
+    if invented:
+        problems.append(f"numbers not in the record: {', '.join(invented[:5])}")
+    tech = sorted(set(_TECH_TERMS.findall(text)))
+    if tech:
+        problems.append(f"technical terms: {', '.join(tech[:5])}")
+    return problems
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string inside a model output (nested lists and dicts), for the wording checks."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def explain_markdown(out: dict[str, Any]) -> str:
+    parts = [f"**{out['headline'].strip()}**"]
+    if out.get("key_points"):
+        parts.append("**Key points**\n" + "\n".join(f"- {p}" for p in out["key_points"]))
+    if out.get("how_it_was_worked_out"):
+        parts.append("**How I worked it out**\n"
+                     + "\n".join(f"{i}. {p}" for i, p in enumerate(out["how_it_was_worked_out"], 1)))
+    if out.get("keep_in_mind"):
+        parts.append("**Keep in mind**\n" + "\n".join(f"- {p}" for p in out["keep_in_mind"]))
+    if out.get("next_questions"):
+        parts.append("**You could also ask**\n" + "\n".join(f"- {p}" for p in out["next_questions"]))
+    return "\n\n".join(parts)
+
+
+def technical_markdown(turn: dict[str, Any], *, include_sql: bool) -> str:
+    trace = turn.get("trace") if isinstance(turn.get("trace"), dict) else {}
+    lines = ["**Technical details** (for the data team)"]
+    objects = list(dict.fromkeys((trace.get("objects") or []) + (turn.get("objects") or [])))
+    if objects:
+        lines.append("- Data objects: " + ", ".join(f"`{o}`" for o in objects))
+    if trace.get("formulas"):
+        lines.append("- Formulas: " + "; ".join(f"`{f}`" for f in trace["formulas"]))
+    if trace.get("filters"):
+        lines.append("- Filters: " + "; ".join(f"`{f}`" for f in trace["filters"]))
+    if include_sql:
+        sql = turn.get("sql") or trace.get("sql")
+        lines.append(f"\n```sql\n{str(sql).strip()}\n```" if sql else "- No SQL was stored for that answer.")
+    return "\n".join(lines)
+
+
+def fallback_explanation(turn: dict[str, Any], data_mode: str) -> dict[str, Any]:
+    """Business explanation without the model (model unavailable or its wording failed the checks)."""
+    trace = turn.get("trace") if isinstance(turn.get("trace"), dict) else {}
+    question = turn.get("question") or "your earlier question"
+    key_points = []
+    answer = (turn.get("answer") or "").strip()
+    if answer:
+        first = re.split(r"(?<=[.!?])\s+", answer.replace("\n", " "))[0]
+        key_points.append(first.strip("* "))
+    if turn.get("row_count") is not None:
+        key_points.append(f"The answer covers {turn['row_count']} line(s) of data.")
+    as_of = trace.get("as_of") or turn.get("as_of")
+    how = []
+    objects = list(dict.fromkeys((trace.get("objects") or []) + (turn.get("objects") or [])))
+    if objects:
+        how.append("I used the " + ", ".join(_object_business_name(o) for o in objects) + " data on file.")
+    if trace.get("filters"):
+        how.append("Only lines that meet the documented pricing rules were counted (for example, cancelled "
+                   "lines were left out).")
+    if as_of:
+        how.append(f"Figures are as of {as_of}.")
+    keep = []
+    if (trace.get("data_mode") or data_mode) == "local_mirror":
+        keep.append("These figures come from the local test copy of the data, not live figures.")
+    return {"headline": f"Here is how I answered “{question}”.",
+            "key_points": key_points or ["The answer is based on the documented pricing data."],
+            "how_it_was_worked_out": how, "keep_in_mind": keep, "next_questions": []}
+
+
+def email_text(out: dict[str, Any]) -> str:
+    """The email as plain text, ready to paste into a mail client."""
+    lines = [out["greeting"].strip(), ""]
+    for para in out["body"]:
+        text = para.strip()
+        if text.startswith(("- ", "* ")) and len(lines) > 2 and lines[-2].startswith(("- ", "* ")):
+            lines[-1:] = [text, ""]  # consecutive bullet lines stay one list, not separate paragraphs
+        else:
+            lines += [text, ""]
+    if out.get("key_figures"):
+        lines += [f"- {k}" for k in out["key_figures"]] + [""]
+    lines += [out["closing"].strip(), "", "Best regards,", (out.get("sign_off") or "[Your name]").strip()]
+    return "\n".join(lines).strip()
+
+
+def email_block(out: dict[str, Any]) -> dict[str, Any]:
+    """Typed ``email`` block (docs/typed_answer_payload_contract.md §4.10)."""
+    body = email_text(out)
+    md = f"**Subject:** {out['subject'].strip()}\n\n" + body
+    return {"type": "email", "subject": out["subject"].strip(), "to": out.get("recipient"),
+            "body_text": body, "markdown": md}
+
+
+def fallback_email(turn: dict[str, Any], data_mode: str) -> dict[str, Any]:
+    trace = turn.get("trace") if isinstance(turn.get("trace"), dict) else {}
+    question = turn.get("question") or "the pricing question we looked at"
+    as_of = trace.get("as_of") or turn.get("as_of")
+    answer = (turn.get("answer") or "").strip()
+    first = re.split(r"(?<=[.!?])\s+", answer.replace("\n", " "))[0].strip("* ") if answer else ""
+    body = [f"I looked into: {question}"]
+    if first:
+        body.append(f"In short: {first}")
+    if as_of:
+        body.append(f"The figures are as of {as_of}.")
+    if (trace.get("data_mode") or data_mode) == "local_mirror":
+        body.append("Please note these numbers come from the test environment and must be confirmed on live "
+                    "data before sharing outside the team.")
+    return {"subject": f"Pricing update: {question[:100]}", "recipient": None, "greeting": "Hi team,",
+            "body": body, "key_figures": [], "closing": "Happy to walk through the details.",
+            "sign_off": "[Your name]"}
+
+
+# Follow-ups that only make sense on an earlier table. With no earlier result in the session they are
+# answered as a new data question (a first "how many contracts expire this quarter?" is not a table op).
+_NEEDS_EARLIER_RESULT = frozenset({"result_followup", "refine_previous"})
 
 
 class Nodes:
@@ -215,6 +465,12 @@ class Nodes:
         self.s = deps.settings
         # request_id -> call entries. Survives LangGraph's per-node context.run (ContextVar does not).
         self._call_bags: dict[str, list[dict[str, Any]]] = {}
+        # session id -> "has the user pressed Stop?" for long nodes (the analyst agent checks it per step).
+        self.stop_checks: dict[str, Callable[[], bool]] = {}
+
+    def should_stop(self, session_id: str) -> bool:
+        check = self.stop_checks.get(session_id)
+        return bool(check and check())
 
     def turn_calls(self, request_id: str | None) -> list[dict[str, Any]]:
         if not request_id:
@@ -259,19 +515,21 @@ class Nodes:
                 name = type(exc).__name__
                 self._record_call(rid, "llm", prompt, started, status="error", error=name)
                 log.warning("prompt %s failed: %s", prompt, name)
-                text = f"{name}: {exc}".lower()
-                if "ratelimit" in name.lower() or "rate limit" in text or "429" in text:
-                    raise _Failed(
-                        "The language model is rate-limited right now (provider 429). "
-                        "Wait a minute and try again, or raise your API quota."
-                    ) from exc
-                if "authentication" in text or "unauthorized" in text or "invalid api key" in text or "401" in text:
-                    raise _Failed(
-                        "The language model rejected the API key. Check LLM_API_KEY in api/.env."
-                    ) from exc
-                if "timeout" in name.lower() or "timed out" in text:
-                    raise _Failed("The language model timed out. Please try again.") from exc
-                raise _Failed("The language model did not give a usable answer. Please try again.") from exc
+                raise _Failed(self.llm_failure_text(exc)) from exc
+
+    @staticmethod
+    def llm_failure_text(exc: BaseException) -> str:
+        """A model failure in words the user can act on."""
+        name = type(exc).__name__
+        text = f"{name}: {exc}".lower()
+        if is_rate_limited(exc) or "rate limit" in text:
+            return ("The language model is rate-limited right now (provider 429). "
+                    "Wait a minute and try again, or raise your API quota.")
+        if is_auth_failure(exc) or "unauthorized" in text or "invalid api key" in text:
+            return "The language model rejected the API key. Check LLM_API_KEY in api/.env."
+        if "timeout" in name.lower() or "timed out" in text:
+            return "The language model timed out. Please try again."
+        return "The language model did not give a usable answer. Please try again."
 
     def _window(self, state: GraphState) -> tuple[str, list[dict[str, str]]]:
         """History for a prompt: within budget, without the current question (sent separately)."""
@@ -366,6 +624,19 @@ class Nodes:
         summary, turns = self._window(state)
         turn_context = state.get("turn_context") or {"turns": []}
         hint = suggest_followup(state["question"] or "")
+        has_results = bool(state.get("turn_results"))
+        if hint and hint["intent"] in _NEEDS_EARLIER_RESULT and not has_results:
+            hint = None  # "how many …" as the first question is a new data question, not an op on a table
+        last_ai = next((text_of(m) for m in reversed(state.get("messages") or []) if isinstance(m, AIMessage)), None)
+        if accepts_full_results_offer(state["question"] or "", last_ai):
+            hint = {"intent": "full_results", "target_ref": "T-1", "focus": None, "confidence": 0.99}
+        if hint and hint["intent"] == "full_results":  # clear wording: no model call needed
+            return {"intent": "full_results", "export_formats": [], "target_ref": hint["target_ref"],
+                    "explain_focus": None, "intent_confidence": hint["confidence"], "followup_kind": "full_results"}
+        named = clear_export_request(state["question"] or "")
+        if named:  # "export pdf": the user's words name the files, so the model is not asked to guess
+            return {"intent": "export_ppt" if "pptx" in named else "export_pdf", "export_formats": named,
+                    "target_ref": None, "explain_focus": None, "intent_confidence": 0.99, "followup_kind": None}
         try:
             out = self._llm(state, "INTENT_ROUTER_PROMPT", {
                 "question": state["question"], "running_summary": summary, "recent_turns": turns,
@@ -373,7 +644,8 @@ class Nodes:
         except _Failed as f:
             # Rate limits / LLM outages: still honor clear follow-up phrasing.
             if hint and hint.get("intent") in (
-                    "explain_previous", "result_followup", "refine_previous", "help"):
+                    "explain_previous", "result_followup", "refine_previous", "help", "draft_email",
+                    "full_results"):
                 return {
                     "intent": hint["intent"],
                     "export_formats": [],
@@ -386,14 +658,20 @@ class Nodes:
         decided = merge_router_decision(
             llm_intent=out.intent, llm_target_ref=out.target_ref, llm_focus=out.focus,
             llm_confidence=out.confidence, llm_reason=out.reason or "", hint=hint)
+        if decided["intent"] in _NEEDS_EARLIER_RESULT and not has_results:
+            decided = {"intent": "data_query", "target_ref": None, "focus": None,
+                       "confidence": decided.get("confidence")}  # nothing earlier to work on: answer it fresh
+        intent, formats = check_export_decision(state["question"] or "", decided["intent"],
+                                                list(out.export_formats))
         return {
-            "intent": decided["intent"],
-            "export_formats": list(out.export_formats),
+            "intent": intent,
+            "export_formats": formats,
             "target_ref": decided.get("target_ref"),
             "explain_focus": decided.get("focus"),
             "intent_confidence": decided.get("confidence"),
             "followup_kind": decided["intent"] if decided["intent"] in (
-                "explain_previous", "result_followup", "refine_previous", "help") else None,
+                "explain_previous", "result_followup", "refine_previous", "help", "draft_email",
+                    "full_results") else None,
         }
 
     # ------------------------------------------------------------------ grounding + clarification
@@ -494,14 +772,64 @@ class Nodes:
                     "status": "unavailable"}
         return {"db_error": q.error or f"query {q.status}"}
 
+    def review_result(self, state: GraphState) -> dict[str, Any]:
+        """Does the result answer the question? Code checks first, then one model call.
+
+        A no sends the query back for one correction with the reason; a second no keeps the result and
+        marks it for a caution note. The review never changes figures, and a reviewer error lets the
+        answer through unchanged.
+        """
+        res = state.get("result") or {}
+        if not self.s.ANSWER_REVIEW_ENABLED or res.get("kind") != "query":
+            return {"review": None}
+        rows: list[list[Any]] = list(res.get("preview") or [])
+        if res.get("result_ref"):
+            try:
+                rows = list(self.d.results.load(res["result_ref"]).get("rows") or rows)
+            except ResultStoreError:
+                pass
+        found = result_problems(state["question"], res.get("sql") or "", list(res.get("columns") or []),
+                                rows, int(res.get("row_count") or 0))
+        if found:
+            review = {"answers_question": False, "problem": found[0][0], "fix_hint": found[0][1],
+                      "source": "checks"}
+        else:
+            try:
+                out = self._llm(state, "RESULT_REVIEW_PROMPT", {
+                    "question": state["question"], "sql": res.get("sql") or "",
+                    "columns": list(res.get("columns") or []), "rows_preview": rows[:REVIEW_SAMPLE_ROWS],
+                    "row_count": int(res.get("row_count") or 0), "truncated": bool(res.get("truncated"))})
+            except _Failed:
+                return {"review": {"answers_question": True, "problem": "", "fix_hint": "", "source": "skipped"}}
+            review = {**out.model_dump(), "source": "model"}
+            if not review["answers_question"] and not review["problem"].strip():
+                review["problem"] = "The result may not match what the question asked."
+        if review["answers_question"]:
+            return {"review": review}
+        rounds = state.get("review_rounds") or 0
+        if rounds < 1 and (state.get("attempts") or 0) < self.s.SQL_MAX_ATTEMPTS:
+            return {"review": review, "review_rounds": rounds + 1, "result": None}
+        return {"review": {**review, "caution": True}}
+
+    def analyst_agent(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:
+        """The analyst agent (``graph/analyst_agent.py``) in place of the fixed query chain."""
+        from nl2sql_api.graph.analyst_agent import AnalystAgent
+
+        session_id, _ = self._ids(config)
+        return AnalystAgent(self).run(state, session_id)
+
     def correct_sql(self, state: GraphState) -> dict[str, Any]:
         validation = state.get("validation") or {}
         issues = validation.get("errors", []) if validation.get("status") == "invalid" else []
         attempt = (state.get("attempts") or 0) + 1
+        review = state.get("review") or {}
+        result_problem = (" ".join(p for p in (review.get("problem"), review.get("fix_hint")) if p)
+                          if review and not review.get("answers_question") else None)
         try:
             out = self._llm(state, "SQL_CORRECTION_PROMPT", {
                 "question": state["question"], "context_yaml": state.get("context_yaml") or "",
                 "failed_sql": state.get("sql") or "", "validation_issues": issues, "db_error": state.get("db_error"),
+                "result_problem": result_problem,
                 "attempt": attempt, "max_attempts": self.s.SQL_MAX_ATTEMPTS, "row_cap": self.s.QUERY_ROW_CAP})
         except _Failed as f:
             return {"failure": str(f)}
@@ -614,8 +942,10 @@ class Nodes:
                 "aggregates": res["aggregates"]})
             prose = out.answer
         except _Failed:  # the data is there; answer without the model's prose
-            prose = (f"The query returned {res['row_count']:,} row(s)"
-                     f"{' (truncated at the row cap)' if res['truncated'] else ''}. See the table and the trace.")
+            n = int(res["row_count"] or 0)
+            prose = (f"I found {n:,} matching {'row' if n == 1 else 'rows'} for your question."
+                     + (f" The first {CHAT_TABLE_ROWS} are shown below." if n > CHAT_TABLE_ROWS else
+                        " The details are below." if n else ""))
         session_id = (res.get("result_ref") or "").partition("/")[0] or None
         # Prefer full stored rows (and multi-result-sets) when available for accurate shaping.
         stored: dict[str, Any] = {}
@@ -638,13 +968,23 @@ class Nodes:
             for b in blocks:
                 if b.get("type") == "scalar" and not b.get("as_of"):
                     b["as_of"] = trace.as_of
+        review = state.get("review") or {}
+        caution = (f"This may not fully answer your question: {review['problem']}"
+                   if review.get("caution") else None)
+        if caution:  # the review still had doubts after one corrected query: say so, never silently
+            at = 1 if blocks and blocks[0].get("type") == "text" else 0
+            blocks.insert(at, notice_block("warning", "REVIEW_CAUTION", "Check this answer", caution))
+            trace.caveats.append(caution)
         payload = make_payload(status="answer", request_id=state["request_id"], blocks=blocks,
                                as_of=trace.as_of, grounding_trace=trace.model_dump())
         # Flat ``answer`` stays the synthesis prose for older clients; UIs prefer ``payload.blocks``.
         ref = TurnResult(request_id=state["request_id"], question=state["question"], columns=res["columns"],
                          row_count=res["row_count"], truncated=res["truncated"], answer=prose,
                          trace=trace.model_dump(), result_ref=res["result_ref"])
-        return {"answer": prose, "answer_payload": payload, "grounding_trace": trace.model_dump(),
+        # The offer of every row in Excel stays in the chat history, so a later "yes" can be matched to it.
+        offers = [b["message"] for b in blocks if b.get("type") == "notice" and b.get("code") == "MORE_ROWS"]
+        answer = "\n\n".join([prose, *([caution] if caution else []), *offers[:1]])
+        return {"answer": answer, "answer_payload": payload, "grounding_trace": trace.model_dump(),
                 "status": "answered", "turn_results": [ref]}
 
     def describe_object(self, state: GraphState) -> dict[str, Any]:
@@ -680,7 +1020,8 @@ class Nodes:
         # T-1 for follow-ups = latest *substantive* answer (prefer a stored result), not the
         # previous meta/not_documented turn — session fdc3a43c: "explaine the data" after a
         # failed describe_object must still land on the agreement-price data turn.
-        _meta = ("explain_previous", "result_followup", "help", "describe_object", "refine_previous")
+        _meta = ("explain_previous", "result_followup", "help", "describe_object", "refine_previous", "draft_email",
+                 "full_results")
         with_result = [
             t for t in ctx_turns
             if ((t.get("result") or {}).get("available") or (t.get("result") or {}).get("result_ref"))
@@ -693,7 +1034,7 @@ class Nodes:
             and t.get("intent") not in _meta
             and (t.get("answer") or (t.get("result") or {}).get("available"))
         ]
-        if intent in ("explain_previous", "result_followup", "refine_previous"):
+        if intent in ("explain_previous", "result_followup", "refine_previous", "draft_email", "full_results"):
             usable = with_result or substantive or [
                 t for t in ctx_turns if t.get("answer") or (t.get("result") or {}).get("available")
             ] or list(ctx_turns)
@@ -708,7 +1049,7 @@ class Nodes:
             chosen = next((t for t in usable if t.get("ref") == ref), usable[0] if usable else None)
         if (chosen is None or not (
                 (chosen.get("result") or {}).get("available") or (chosen.get("result") or {}).get("result_ref"))
-            ) and intent in ("explain_previous", "result_followup", "refine_previous"):
+            ) and intent in ("explain_previous", "result_followup", "refine_previous", "draft_email", "full_results"):
             fallback = self.d.store.latest_turn_with_result(session_id=session_id, user_id=user_id)
             if fallback is not None:
                 chosen = fallback
@@ -739,48 +1080,46 @@ class Nodes:
         return {"target_request_id": chosen["request_id"], "target_turn": detail, "no_target": False,
                 "followup_kind": state.get("intent")}
 
-    def explain_turn(self, state: GraphState) -> dict[str, Any]:
-        if state.get("no_target") and state.get("answer"):
-            return {}
-        t = state.get("target_turn") or {}
-        focus = state.get("explain_focus") or "all"
-        q = (state.get("question") or "").lower()
-        want_sql = focus == "sql" or "sql" in q or "query" in q
-        lines: list[str] = []
-        if (t.get("answer") or "").startswith("NOT_DOCUMENTED") or t.get("status") == "not_documented":
-            lines.append("That earlier turn was not documented in the ontology.")
-            if t.get("answer"):
-                lines.append(str(t["answer"])[:800])
-        else:
-            lines.append(f"Explaining your earlier answer to: {t.get('question') or '(unknown question)'}.")
-            if focus in ("all", "objects") and t.get("objects"):
-                lines.append("Objects used: " + ", ".join(t["objects"]) + ".")
-            if focus in ("all", "formula") and t.get("metrics"):
-                lines.append("Metrics: " + ", ".join(t["metrics"]) + ".")
-            trace = t.get("trace") or {}
-            if focus in ("all", "filters") and trace.get("filters"):
-                lines.append("Filters: " + "; ".join(trace["filters"]) + ".")
-            if focus in ("all", "formula") and trace.get("formulas"):
-                lines.append("Formulas: " + "; ".join(trace["formulas"]) + ".")
-            if focus in ("all", "time_window") and (trace.get("as_of") or t.get("as_of")):
-                lines.append(f"As of: {trace.get('as_of') or t.get('as_of')}.")
-            if t.get("row_count") is not None and focus in ("all", "corrections", "objects", "filters", "formula",
-                                                             "time_window"):
-                lines.append(f"Row count: {t['row_count']}.")
-            if focus in ("all", "corrections") or "confident" in q:
-                lines.append(f"SQL attempts recorded: {t.get('attempt_count') or 0}.")
-                if trace.get("data_mode"):
-                    lines.append(f"Data mode: {trace['data_mode']} "
-                                 "(local mirror is synthetic; Fabric is live Gold data).")
-                if t.get("validation_issues"):
-                    lines.append(f"Validation issues noted: {len(t['validation_issues'])}.")
-                lines.append("Confidence here means what the stored turn record supports — not a model probability.")
-            if want_sql:
-                if t.get("sql"):
-                    lines.append("SQL:\n```sql\n" + str(t["sql"]).strip() + "\n```")
-                else:
-                    lines.append("No SQL was stored for that turn.")
-        prose = "\n".join(lines)
+    # ------------------------------------------------------------------ business write-ups
+    def _target_preview(self, t: dict[str, Any]) -> tuple[list[str], list[list[Any]], bool]:
+        """Business column labels and the first rows of the target turn's stored result."""
+        if not t.get("result_ref"):
+            return [column_label(c) for c in t.get("columns") or []], [], False
+        try:
+            stored = self.d.results.load(t["result_ref"])
+        except ResultStoreError:
+            return [column_label(c) for c in t.get("columns") or []], [], False
+        columns = [column_label(c) for c in stored.get("columns") or []]
+        return columns, list(stored.get("rows") or [])[:EXPLAIN_PREVIEW_ROWS], bool(stored.get("truncated"))
+
+    def _business_payload(self, state: GraphState, t: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        columns, rows, truncated = self._target_preview(t)
+        if truncated:
+            t = {**t, "truncated": True}
+        payload = {"request": state.get("question") or "", "question": t.get("question") or "",
+                   "answer": t.get("answer") or "", "facts": business_facts(t, self.d.data_mode),
+                   "columns": columns, "rows_preview": rows,
+                   "row_count": t.get("row_count") if t.get("row_count") is not None else len(rows)}
+        return payload, t
+
+    def _business_writeup(self, state: GraphState, prompt: str, payload: dict[str, Any],
+                          fallback: dict[str, Any]) -> dict[str, Any]:
+        """The model words the facts; wording with invented numbers or technical terms is retried once, then
+        replaced by the code-built fallback (never shown)."""
+        source = json.dumps(payload, ensure_ascii=False, default=str)
+        for _ in range(2):
+            try:
+                out = self._llm(state, prompt, payload).model_dump()
+            except _Failed:
+                break
+            text = " ".join(_strings(out))
+            problems = wording_problems(text, source)
+            if not problems:
+                return out
+            log.warning("%s wording rejected: %s", prompt, "; ".join(problems))
+        return fallback
+
+    def _followup_trace(self, t: dict[str, Any]) -> dict[str, Any]:
         gtrace = dict(t.get("trace") or {}) if isinstance(t.get("trace"), dict) else {}
         if t.get("sql") and not gtrace.get("sql"):
             gtrace["sql"] = t["sql"]
@@ -790,11 +1129,88 @@ class Nodes:
             gtrace["row_count"] = t["row_count"]
         if t.get("result_ref"):
             gtrace["result_ref"] = t["result_ref"]
-        as_of = gtrace.get("as_of") or t.get("as_of")
-        payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)],
-                               as_of=as_of, grounding_trace=gtrace or None)
-        return {"answer": prose, "answer_payload": payload, "status": "answered",
+        return gtrace
+
+    def explain_turn(self, state: GraphState) -> dict[str, Any]:
+        """Explain an earlier answer for a pricing analyst: key points and how it was worked out, in business
+        language. Tables, rules and SQL appear only when the user asks for technical detail."""
+        if state.get("no_target") and state.get("answer"):
+            return {}
+        t = state.get("target_turn") or {}
+        focus = state.get("explain_focus") or "all"
+        question = state.get("question") or ""
+        if (t.get("answer") or "").startswith("NOT_DOCUMENTED") or t.get("status") == "not_documented":
+            reason = (t.get("answer") or "").removeprefix("NOT_DOCUMENTED:").strip()
+            prose = ("**That earlier question couldn't be answered from the documented pricing data.**\n\n"
+                     "**Key points**\n"
+                     f"- What was missing: {reason or 'the term is not part of the documented data'}\n"
+                     "- It has been logged for the data team so it can be added.\n"
+                     "- Try asking with a documented measure, for example agreement price, list price or revenue.")
+        else:
+            payload, t = self._business_payload(state, t)
+            out = self._business_writeup(state, "EXPLAIN_TURN_PROMPT", {**payload, "focus": focus},
+                                         fallback_explanation(t, self.d.data_mode))
+            prose = explain_markdown(out)
+            wants_sql = focus == "sql" or bool(re.search(r"\b(sql|query)\b", question, re.I))
+            if focus in ("sql", "objects") or TECHNICAL_ASK.search(question):
+                prose += "\n\n" + technical_markdown(t, include_sql=wants_sql)
+            else:
+                prose += ("\n\n_Technical details (data sources, rules and SQL) are under **Details** "
+                          "for the data team._")
+        gtrace = self._followup_trace(t)
+        payload_env = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)],
+                                   as_of=gtrace.get("as_of") or t.get("as_of"), grounding_trace=gtrace or None)
+        return {"answer": prose, "answer_payload": payload_env, "status": "answered",
                 "followup_kind": "explain_previous", "grounding_trace": gtrace or None}
+
+    def draft_email(self, state: GraphState) -> dict[str, Any]:
+        """A ready-to-send business email about an earlier answer (drafted only; nothing is sent)."""
+        if state.get("no_target") and state.get("answer"):
+            return {}
+        payload, t = self._business_payload(state, state.get("target_turn") or {})
+        out = self._business_writeup(state, "DRAFT_EMAIL_PROMPT", payload, fallback_email(t, self.d.data_mode))
+        block = email_block(out)
+        intro = "Here's a draft email you can copy, adjust and send:"
+        gtrace = self._followup_trace(t)
+        payload_env = make_payload(status="answer", request_id=state["request_id"],
+                                   blocks=[text_block(intro), block], as_of=gtrace.get("as_of"),
+                                   grounding_trace=gtrace or None)
+        return {"answer": f"{intro}\n\n{block['markdown']}", "answer_payload": payload_env, "status": "answered",
+                "followup_kind": "draft_email", "grounding_trace": gtrace or None}
+
+    def full_results(self, state: GraphState) -> dict[str, Any]:
+        """Every stored row of an earlier table as an Excel file. Nothing is re-run: the file comes from
+        ``GET /v1/sessions/{sid}/results/{rid}/download?format=xlsx`` over the stored result."""
+        if state.get("no_target") and state.get("answer"):
+            return {}
+        t = state.get("target_turn") or {}
+        ref, rid = t.get("result_ref"), t.get("request_id") or state.get("target_request_id")
+
+        def reply(prose: str, extra: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+            payload = make_payload(status="answer", request_id=state["request_id"],
+                                   blocks=[text_block(prose), *(extra or [])])
+            return {"answer": prose, "answer_payload": payload, "status": "answered", "followup_kind": "full_results"}
+
+        if not ref or not rid:
+            return reply("There is no earlier table in this conversation to put in Excel yet. "
+                         "Ask a question that returns a list of prices, products or customers first.")
+        try:
+            stored = self.d.results.load(ref)
+        except ResultStoreError:
+            return reply("The rows behind that answer are no longer stored. Please ask the question again.")
+        session_id = ref.partition("/")[0]
+        rows = len(stored.get("rows") or [])
+        question = (t.get("question") or "").strip()
+        about = f" for \"{question}\"" if question else ""
+        capped = bool(stored.get("truncated") or t.get("truncated"))
+        prose = (f"Here are all {rows:,} rows{about} as an Excel file." if not capped else
+                 f"Here are the {rows:,} rows{about} as an Excel file. That is as many rows as one answer can hold; "
+                 "narrow the question (for example by period or customer) if you need the rest.")
+        block = {**file_block({
+            "file_id": rid, "format": "xlsx", "file_name": f"results-{rid[:8]}.xlsx",
+            "download_url": f"/v1/sessions/{session_id}/results/{rid}/download?format=xlsx"}),
+            "source": "result", "request_id": rid, "row_count": rows}
+        return reply(prose, [block])
 
     def result_followup(self, state: GraphState) -> dict[str, Any]:
         if state.get("no_target") and state.get("answer"):
@@ -802,24 +1218,22 @@ class Nodes:
         t = state.get("target_turn") or {}
         ref = t.get("result_ref")
         q = (state.get("question") or "").lower()
-        if not ref:
-            prose = ("That earlier turn has no stored result table to operate on. "
-                     "Ask a data question that returns rows first.")
-            payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)])
-            return {"answer": prose, "answer_payload": payload, "status": "answered",
-                    "followup_kind": "result_followup"}
+        # Whenever the earlier table cannot answer the question, ask the data instead of stopping.
+        as_new_query = {"intent": "data_query", "question": state["question"],
+                        "rewritten_question": state["question"], "followup_kind": "result_followup",
+                        "answer": None, "status": None}
+        if not ref:  # that turn kept no table
+            return as_new_query
         try:
             stored = self.d.results.load(ref)
-        except ResultStoreError:
-            prose = "The stored result for that turn is no longer available."
-            payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)])
-            return {"answer": prose, "answer_payload": payload, "status": "answered",
-                    "followup_kind": "result_followup"}
+        except ResultStoreError:  # the stored table has expired or was purged
+            return as_new_query
         columns = list(stored.get("columns") or [])
         rows = list(stored.get("rows") or [])
         truncated = bool(stored.get("truncated") or t.get("truncated"))
-        # New metric (rebate/fee/…) not on the prior table → generate a new SQL/data path.
-        if not columns_cover_metric_ask(q, columns) and not is_pure_result_op(q):
+        # New metric (rebate/fee/…) not on the prior table, or a breakdown ("how many products in each class
+        # of trade") → a new SQL/data path; counting the previous table's rows would answer something else.
+        if asks_breakdown(q) or (not columns_cover_metric_ask(q, columns) and not is_pure_result_op(q)):
             return {
                 "intent": "data_query",
                 "question": state["question"],
@@ -839,8 +1253,9 @@ class Nodes:
                     "followup_kind": "refine_previous", "refine_from_truncated": True,
                     "answer": None, "status": None}
         if re.search(r"\b(how\s*many(\s+rows)?|row count)\b", q) and not rank_ask:
-            prose = (f"From your previous result: **{len(rows)}** row(s) stored"
-                     + (" (truncated preview)" if truncated else "") + ".")
+            prose = (f"Your previous answer has **{len(rows):,}** {'row' if len(rows) == 1 else 'rows'}"
+                     + (" (only the first rows were kept, so the full count may be higher)" if truncated else "")
+                     + ".")
         elif re.search(r"\bcolumns?\b", q):
             prose = "Columns in that result: " + (", ".join(columns) if columns else "(none)") + "."
         elif rank_ask:
@@ -852,40 +1267,32 @@ class Nodes:
                 # Named column is numeric — fine.
                 pass
             if col is None:
-                col_list = ", ".join(columns) if columns else "(none)"
-                extract_why = (
-                    f"Cannot extract from the previous result ({len(rows)} row(s); columns: {col_list}): "
-                    "there is no numeric column to rank a top-N / most / highest request by."
-                )
-                gap = (
-                    "Ontology gap: the follow-up asks to rank or take top-N using a measure that is not "
-                    "present on the prior result (and may not be documented for a new query)."
-                )
-                return {
-                    "not_documented": [extract_why, gap],
-                    "log_ontology_gap": True,
-                    "followup_kind": "result_followup",
-                    "status": None,
-                    "answer": None,
-                }
+                # The earlier table has nothing to rank by ("top 5 agreements by business impact" over a
+                # list of agreement names): run it as a new query. Grounding then answers it or says
+                # honestly that the measure is not documented.
+                return {"intent": "data_query", "question": state["question"],
+                        "rewritten_question": state["question"], "followup_kind": "result_followup",
+                        "answer": None, "status": None}
             highest = not bool(re.search(r"\b(least|lowest|smallest|bottom)\b", q))
             tops = _top_rows(rows, col["index"], n=n, highest=highest)
             if not tops:
                 prose = f"Could not rank the previous result on column {col['column']}."
             else:
                 lines = [_format_result_row(columns, r, prefer=prefer_display) for r in tops]
-                focus = f" (showing **{prefer_display}** first)" if prefer_display else ""
+                focus = f" (showing **{column_label(prefer_display)}** first)" if prefer_display else ""
                 prose = (f"From your previous result (no new query), top **{len(tops)}** "
-                         f"ranked by **{col['column']}**{focus}:\n"
+                         f"ranked by **{column_label(col['column'])}**{focus}:\n"
                          + "\n".join(f"{i}. {line}" for i, line in enumerate(lines, 1)))
         else:
             aggs = _aggregates(columns, rows)
             if aggs and aggregate_ask:
-                bits = [f"{a['column']}: sum={a['sum']}, min={a['min']}, max={a['max']}" for a in aggs[:5]]
+                bits = [f"{column_label(a['column'])}: total {a['sum']}, lowest {a['min']}, highest {a['max']}"
+                        for a in aggs[:5]]
                 prose = "From your previous result (no new query):\n- " + "\n- ".join(bits)
-            else:
-                prose = (f"From your previous result: {len(rows)} row(s), columns: "
-                         + (", ".join(columns) if columns else "(none)") + ".")
+            else:  # not an operation on that table we can do: answer it as a new data question instead
+                return {"intent": "data_query", "question": state["question"],
+                        "rewritten_question": state["question"], "followup_kind": "result_followup",
+                        "answer": None, "status": None}
         gtrace = dict(t.get("trace") or {}) if isinstance(t.get("trace"), dict) else {}
         if t.get("sql") and not gtrace.get("sql"):
             gtrace["sql"] = t["sql"]
@@ -923,14 +1330,17 @@ class Nodes:
         env = "local mirror (synthetic)" if self.s.is_local else "Fabric Gold layer"
         examples = example_query_texts()
         prose = (
-            "I answer questions from the documented Gold Layer ontology for pricing and contracts.\n"
-            f"Current environment: **{env}**.\n\n"
-            "You can:\n"
-            "- Ask a **new data question** (prices, agreements, margins where documented).\n"
-            "- Ask **what a term/code means** (describe from the ontology).\n"
-            "- Ask **why/how** an earlier answer was produced, or operate on **that result** "
-            "(totals, top N) without a new query.\n"
-            "- Ask to **refine** a previous question, or **export** PPT/PDF.\n\n"
+            "I'm your pricing analytics assistant. I answer questions from the documented Gold Layer pricing "
+            "and contract data, and show the figures as a table under each answer.\n"
+            f"Data in use: **{env}**.\n\n"
+            "You can ask me to:\n"
+            "- **Look something up**: prices, agreements, customers, revenue, margins and discounts.\n"
+            "- **Explain** an answer in plain business terms, or give you its **key points**.\n"
+            "- **Work with the last table**: totals, top 5, highest or lowest, how many lines.\n"
+            "- **Change the question**: \"same for last quarter\", \"break it down by franchise\".\n"
+            "- **Draft an email** about an answer for your team or manager.\n"
+            "- **Export** the results to PowerPoint or PDF.\n"
+            "- Say what a **pricing term or code** means.\n\n"
             "Example questions:\n" + "\n".join(f"- {e}" for e in examples)
         )
         payload = make_payload(status="answer", request_id=state["request_id"], blocks=[text_block(prose)])
@@ -957,7 +1367,7 @@ class Nodes:
         answer = ("NOT_DOCUMENTED: I can only answer from documented tables, views, metrics and codes, and this "
                   "request needs something that is not documented:\n" + reason + backlog_note)
         blocks: list[dict[str, Any]] = []
-        if self.s.ONTOLOGY_GAP_SHOW:
+        if self.s.IPP_ONTO_GAP_SHOW:
             message = ("This isn't documented in the Gold Layer ontology." + logged)
             blocks.append(notice_block("warning", "NOT_DOCUMENTED", "Not documented", message))
             blocks.append(text_block("### Ontology gap details\n" + reason))
@@ -1145,7 +1555,7 @@ def route_intent(state: GraphState) -> str:
         return "plan_document"
     if intent == "help":
         return "help_answer"
-    if intent in ("explain_previous", "result_followup", "refine_previous"):
+    if intent in ("explain_previous", "result_followup", "refine_previous", "draft_email", "full_results"):
         return "resolve_target_turn"
     return "summarize_session"
 
@@ -1160,6 +1570,10 @@ def route_after_resolve(state: GraphState) -> str:
         return "result_followup"
     if intent == "refine_previous":
         return "rewrite_standalone"
+    if intent == "draft_email":
+        return "draft_email"
+    if intent == "full_results":
+        return "full_results"
     return "log_turn"
 
 
@@ -1167,12 +1581,10 @@ def route_after_result_followup(state: GraphState) -> str:
     # Truncated aggregate → re-query via normal data path.
     if state.get("intent") == "data_query" and state.get("rewritten_question") and not state.get("answer"):
         return "ground_question"
-    if state.get("not_documented"):
-        return "respond_not_documented"
     return "log_turn"
 
 
-def route_grounding(state: GraphState) -> str:
+def route_grounding(state: GraphState, agent: bool = False) -> str:
     if state.get("failure"):
         return "respond_failure"
     if state.get("not_documented"):
@@ -1181,7 +1593,17 @@ def route_grounding(state: GraphState) -> str:
         return "clarify"
     if state.get("intent") == "procedure_call" or (state.get("grounding") or {}).get("strategy") == "procedure":
         return "collect_params"
-    return "plan_strategy"
+    return "analyst_agent" if agent else "plan_strategy"
+
+
+def route_agent(state: GraphState) -> str:
+    if state.get("failure"):
+        return "respond_failure"
+    if state.get("not_documented"):
+        return "respond_not_documented"
+    if state.get("clarify"):
+        return "clarify"
+    return "format_answer" if state.get("result") else "respond_failure"
 
 
 def route_clarify(state: GraphState) -> str:
@@ -1204,8 +1626,13 @@ def route_execution(state: GraphState, max_attempts: int) -> str:
     if state.get("failure"):
         return "respond_failure"
     if state.get("result"):
-        return "format_answer"
+        return "review_result"
     return "correct_sql" if (state.get("attempts") or 0) < max_attempts else "respond_failure"
+
+
+def route_review(state: GraphState) -> str:
+    """The review dropped the result only when a corrected query is still allowed."""
+    return "format_answer" if state.get("result") else "correct_sql"
 
 
 def route_params(state: GraphState) -> str:

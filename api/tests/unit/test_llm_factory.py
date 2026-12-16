@@ -26,7 +26,7 @@ def test_openai_chat_model(jwt_dev_secret: str) -> None:
     llm = chat_model(_settings(jwt_dev_secret, LLM_CHAT_MODEL="gpt-4.1-mini", LLM_API_KEY=FAKE_KEY, LLM_TIMEOUT_S=30))
     assert isinstance(llm, ChatOpenAI)
     assert llm.model_name == "gpt-4.1-mini"
-    assert llm.temperature == 0.1
+    assert llm.temperature == 0.0 and llm.seed == 7  # literal and repeatable by default
     assert llm.openai_api_key.get_secret_value() == FAKE_KEY
     assert llm.request_timeout == 30 and llm.max_retries == 2
 
@@ -92,3 +92,8 @@ def test_empty_api_key_means_unset(jwt_dev_secret: str) -> None:
 
 def test_local_may_use_any_provider_but_azure_may_not(jwt_dev_secret: str) -> None:
     assert _settings(jwt_dev_secret, LLM_PROVIDER="anthropic", LLM_CHAT_MODEL="m").LLM_PROVIDER == "anthropic"
+
+
+def test_seed_can_be_turned_off(jwt_dev_secret: str) -> None:
+    llm = chat_model(_settings(jwt_dev_secret, LLM_CHAT_MODEL="gpt-4o-mini", LLM_API_KEY=FAKE_KEY, LLM_SEED=None))
+    assert llm.seed is None

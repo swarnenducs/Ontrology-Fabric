@@ -5,8 +5,6 @@ import json
 from typing import Any, Callable
 
 NULL_DISPLAY = "—"
-CHAT_TABLE_ROWS = 20
-CHAT_TABLE_COLS = 8
 CHAT_LIST_ITEMS = 50
 
 RenderFn = Callable[[dict[str, Any]], str]
@@ -67,31 +65,40 @@ def render_list(block: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_RIGHT = {"currency", "unit_price", "quantity", "count", "measure", "percent"}
+
+
 def render_table(block: dict[str, Any]) -> str:
+    """The table goes inline, right under the answer (Copilot style): the preview rows the API sent, with a
+    footer that says how many rows are shown. The full table and downloads stay under Details ▸ Results."""
     cols = list(block.get("columns") or [])
     rows = list(block.get("rows") or [])
     total = int(block.get("total_rows") or len(rows))
-    n_cols = len(cols)
-    if total > CHAT_TABLE_ROWS or n_cols > CHAT_TABLE_COLS or not rows:
-        title = _esc(block.get("title") or "Results")
-        return f"**{title}:** {total:,} rows × {n_cols} columns — see Results"
-    header = " | ".join(_esc(c.get("label") or c.get("key") or "") for c in cols)
-    sep = " | ".join("---" for _ in cols)
-    body = [" | ".join(_cell_d(cell) for cell in row) for row in rows]
+    title = _esc(block.get("title") or "Results")
+    if not rows or not cols:
+        return f"**{title}:** {total:,} rows — see Details ▸ Results"
+    header = "| " + " | ".join(_esc(c.get("label") or c.get("key") or "") for c in cols) + " |"
+    sep = "| " + " | ".join("---:" if c.get("semantic_type") in _RIGHT else "---" for c in cols) + " |"
+    body = ["| " + " | ".join(_cell_d(cell) for cell in row) + " |" for row in rows]
     parts = []
     if block.get("title"):
-        parts.append(f"**{_esc(block['title'])}**")
-    parts.extend([header, sep, *body])
-    return "\n".join(parts)
+        parts.append(f"**{title}**")
+    parts.append("\n".join([header, sep, *body]))
+    shown = int(block.get("row_count_shown") or len(rows))
+    if total > shown or block.get("truncated"):
+        # The API follows a long table with its own offer of every row in Excel, so the footer stays short.
+        parts.append(f"<span class='table-foot'>Showing {shown:,} of {total:,} rows</span>")
+    else:
+        parts.append(f"<span class='table-foot'>{total:,} row{'s' if total != 1 else ''}</span>")
+    return "\n\n".join(parts)
 
 
 def render_notice(block: dict[str, Any]) -> str:
     level = (block.get("level") or "info").lower()
-    icon = {"info": "ℹ️", "warning": "⚠️", "error": "⚠️"}.get(level, "ℹ️")
     title = _esc(block.get("title") or level.title())
     # Preserve multi-line gap details in chat markdown.
     message = _esc(block.get("message") or "").replace("\n", "\n\n")
-    return f"{icon} **{title}.** {message}"
+    return f"<span class='notice notice-{_esc(level)}'>{title}</span> {message}"
 
 
 def render_clarification(block: dict[str, Any]) -> str:
@@ -103,13 +110,27 @@ def render_clarification(block: dict[str, Any]) -> str:
 
 def render_file(block: dict[str, Any]) -> str:
     name = _esc(block.get("file_name") or block.get("file_id") or "file")
+    if block.get("source") == "result":  # every row of an earlier table, saved by the app
+        rows = block.get("row_count")
+        size = f" ({rows:,} rows)" if isinstance(rows, int) else ""
+        return f"<span class='file-chip'>Excel file: {name}{size}</span> saved under <b>Details ▸ Downloads</b>"
     url = block.get("download_url") or ""
-    return f"📎 **{name}** — see Downloads" + (f" (`{ _esc(url) }`)" if url else "")
+    return f"**File:** {name} — see Downloads" + (f" (`{ _esc(url) }`)" if url else "")
 
 
 def render_chart(block: dict[str, Any]) -> str:
     title = _esc(block.get("title") or "Chart")
-    return f"📈 **{title}** ({_esc(block.get('chart_type') or 'chart')}) — see Results"
+    return f"**Chart:** {title} ({_esc(block.get('chart_type') or 'chart')}) — see Results"
+
+
+def render_email(block: dict[str, Any]) -> str:
+    """A draft email as a card: subject, optional recipient, then the body as plain paragraphs. The chat's
+    copy button copies the whole message."""
+    subject = _esc(block.get("subject") or "(no subject)")
+    to = f"<br><b>To:</b> {_esc(block['to'])}" if block.get("to") else ""
+    body = "<br>".join(_esc(line) for line in str(block.get("body_text") or "").split("\n"))
+    return (f"<div class='email-card'><div class='email-head'><b>Subject:</b> {subject}{to}</div>"
+            f"<div class='email-body'>{body}</div></div>")
 
 
 def render_unknown(block: dict[str, Any]) -> str:
@@ -128,6 +149,7 @@ RENDERERS: dict[str, RenderFn] = {
     "clarification": render_clarification,
     "file": render_file,
     "chart": render_chart,
+    "email": render_email,
 }
 
 

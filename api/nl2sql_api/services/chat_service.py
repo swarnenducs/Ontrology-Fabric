@@ -7,6 +7,7 @@ the whole turn (the plan's first idea) would block the workflow's own writes on 
 """
 from __future__ import annotations
 
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
@@ -31,6 +32,14 @@ class NothingToResume(RuntimeError):
     """The session is not waiting for a clarification or parameter answer."""
 
 
+class RunningTurn:
+    """A turn in progress on this API instance: ``stop`` asks it to end, ``done`` is set once it has."""
+
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+        self.done = threading.Event()
+
+
 class ChatService:
     def __init__(self, settings: Settings, sessions: sessionmaker[Session], workflow: Workflow,
                  history: HistoryService, summaries: SummaryService) -> None:
@@ -39,6 +48,37 @@ class ChatService:
         self.workflow = workflow
         self.history = history
         self.summaries = summaries
+        self._running: dict[str, RunningTurn] = {}
+        self._running_lock = threading.Lock()
+
+    # ------------------------------------------------------------------ stop
+    def begin_turn(self, session_id: str) -> RunningTurn:
+        """Register the turn that holds the session's lease (one per session, see ``acquire``)."""
+        turn = RunningTurn()
+        with self._running_lock:
+            self._running[session_id] = turn
+        return turn
+
+    def end_turn(self, session_id: str, turn: RunningTurn) -> None:
+        with self._running_lock:
+            if self._running.get(session_id) is turn:
+                del self._running[session_id]
+        turn.done.set()
+
+    def stop(self, user_id: str, session_id: str, wait_s: float = 30.0) -> bool:
+        """Ask the session's running turn to stop and wait until it has (and the session is free again).
+
+        The turn stops at its next step boundary: a model or database call already under way finishes
+        first. False when no turn is running here (it already ended, or runs on another instance).
+        """
+        self.history.check(user_id, session_id)
+        with self._running_lock:
+            turn = self._running.get(session_id)
+        if turn is None:
+            return False
+        turn.stop.set()
+        turn.done.wait(wait_s)
+        return True
 
     # ------------------------------------------------------------------ lock
     def acquire(self, user_id: str, session_id: str) -> str:

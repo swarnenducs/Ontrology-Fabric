@@ -38,6 +38,7 @@ class PromptRunner:
         self.chat_model = chat_model
         self._prompts = prompts
         self._structured: dict[str, Any] = {}
+        self._tools_bound: dict[tuple, Any] = {}
 
     def _spec(self, name: str) -> PromptSpec:
         return self._prompts[name] if self._prompts is not None else get_prompt(name)
@@ -80,6 +81,22 @@ class PromptRunner:
         except ValidationError as exc:
             raise StructuredOutputError(spec.name, str(exc.errors(include_url=False)[:3])) from exc
         return self._validate(spec, raw)
+
+
+    def step(self, prompt_name: str, payload: Any, history: list[Any], tools: list[Any]) -> Any:
+        """One tool-calling step of an agent: the pack's messages, then the agent's history so far.
+
+        The model must call a tool (``tool_choice="any"``), so an agent always ends through its finish tool.
+        Returns the model's ``AIMessage`` (with ``tool_calls``).
+        """
+        spec = self._spec(prompt_name)
+        key = (prompt_name, tuple(getattr(t, "name", str(t)) for t in tools))
+        if key not in self._tools_bound:
+            self._tools_bound[key] = self.chat_model.bind_tools(tools, tool_choice="any")
+        start = time.perf_counter()
+        out = self._tools_bound[key].invoke([*spec.format_messages(dict(payload)), *history])
+        log.info("prompt %s v%s step answered in %.0f ms", spec.name, spec.version, (time.perf_counter() - start) * 1000)
+        return out
 
 
 def runner_from_settings(settings: Settings) -> PromptRunner:

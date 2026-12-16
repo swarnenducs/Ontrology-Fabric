@@ -126,3 +126,13 @@ def test_app_env_is_read_only_in_config() -> None:
                 offenders.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
     assert offenders == [], f"APP_ENV read outside nl2sql_api/config.py: {offenders}"
 
+
+
+def test_ipp_onto_gap_show_reads_the_new_and_the_old_name(jwt_dev_secret: str, monkeypatch) -> None:
+    for name in ("IPP_ONTO_GAP_SHOW", "ONTOLOGY_GAP_SHOW"):
+        monkeypatch.delenv("IPP_ONTO_GAP_SHOW", raising=False)
+        monkeypatch.delenv("ONTOLOGY_GAP_SHOW", raising=False)
+        monkeypatch.setenv(name, "false")
+        assert Settings(_env_file=None, JWT_DEV_SECRET=jwt_dev_secret).IPP_ONTO_GAP_SHOW is False, name
+    monkeypatch.delenv("ONTOLOGY_GAP_SHOW")
+    assert Settings(_env_file=None, JWT_DEV_SECRET=jwt_dev_secret).IPP_ONTO_GAP_SHOW is True  # default

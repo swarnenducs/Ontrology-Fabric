@@ -49,6 +49,14 @@ Checkpoint mode: `per_phase`
 | UI | Gradio app as a separate process (`python -m nl2sql_ui`, port 7860): REST/SSE client with token renewal (dev token locally, Easy Auth header in azure), sidebar history + search + summary card + resume, chat with progress steps and clarification buttons, Details tabs, exports downloaded through the API, thumbs feedback, context meter; tested against a fake API that checks every reply against the API's OpenAPI document | `ui/nl2sql_ui/` |
 | Golden eval | 15 questions, NL-01…NL-06 scoring, alias-tolerant result compare, CLI + admin hook | `eval/`, `api/nl2sql_api/services/eval_bridge.py` |
 | Typed answers (§5.6) | API builds blocks + `{v,d}`; SSE/history envelope; CSV/XLSX download; Gradio renderer registry | `api/…/answer_payload.py`, `ui/…/renderers.py`, `docs/typed_answer_payload_contract.md` |
+| Business conversation | Business-language answers, explanations and key points; draft an email over an earlier answer; 10-row table preview with an offer of every row in Excel ("yes" downloads it); Copilot-style Gradio layout; no emojis | `api/…/graph/nodes.py`, `api/…/prompts/packs/`, `ui/nl2sql_ui/` |
+| React UI | Vite + React + TypeScript client for the same REST API (chat, history, typed blocks, Excel offer, email card, details drawer, exports, feedback); `npm run dev` on port 5173 | `web/` |
+| Answer accuracy | Temperature 0 + seed; SQL shape rules; `review_result` (code checks + model reviewer, one corrected query, then a caution); report formats follow the user's words | `api/nl2sql_api/graph/nodes.py`, `followup_routing.py`, `prompts/packs/RESULT_REVIEW_PROMPT.md` |
+| Conversation eval | 16 real-model conversations (C01–C05 are real misses) scored per turn, before/after reports | `eval/conversation_cases.yml`, `eval/run_conversations.py`, `eval/reports/` |
+| Run everything | `ALL_APP_RUN.cmd` starts MCP, API, Gradio and the React app; `-Stop` stops all four | `ALL_APP_RUN.ps1`, `.cmd`, `.sh` |
+| Stop and edit | `POST /v1/sessions/{id}/stop`; Stop button and question edit in React and Gradio | `api/nl2sql_api/rest/routes_v1.py`, `web/src/App.tsx`, `ui/nl2sql_ui/app_gradio.py` |
+| Analyst agent | Writes, runs, checks and refines queries with tools over MCP; behind `ANALYST_AGENT_ENABLED`; 11 stub-model scenarios | `api/nl2sql_api/graph/analyst_agent.py`, `Plan/analyst_agent_plan.md` |
+| Interview preparation | Overview, architecture, code flows, decisions, accuracy, questions | `interview_prep/` |
 | Azure packaging | Multi-target Dockerfile (ODBC 18), compose, startup, Fabric drift script, deploy + release docs | `Dockerfile`, `scripts/`, `docs/DEPLOY_AZURE.md`, `docs/RELEASE_CHECKLIST.md` |
 
 **Tests:** `api` gate_pr 401 passed (10 skipped: SQL Server CM-05/CM-07); `ui` gate_pr 63 passed; mcp drift script green locally. On demand (`-m real_llm` / `python -m eval`). `pytest -m env_azure --collect-only` → 10 A tests in `api/`.

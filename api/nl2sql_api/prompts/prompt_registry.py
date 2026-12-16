@@ -29,12 +29,16 @@ from nl2sql_api.prompts.md_loader import (
     resolve_output_model,
 )
 from nl2sql_api.prompts.models import (
+    AnalystConclusion,
     AnswerSynthesis,
     ContextCompactionOutput,
+    EmailDraftOutput,
+    ExplainTurnOutput,
     GroundingResult,
     IntentResult,
     ProcedureParams,
     ReportDocumentSpec,
+    ResultReview,
     SessionSummaryOutput,
     SqlCorrection,
     SqlGeneration,
@@ -52,6 +56,10 @@ OUTPUT_MODELS: dict[str, type[BaseModel]] = {
     "ReportDocumentSpec": ReportDocumentSpec,
     "SessionSummaryOutput": SessionSummaryOutput,
     "ContextCompactionOutput": ContextCompactionOutput,
+    "ExplainTurnOutput": ExplainTurnOutput,
+    "EmailDraftOutput": EmailDraftOutput,
+    "ResultReview": ResultReview,
+    "AnalystConclusion": AnalystConclusion,
 }
 
 

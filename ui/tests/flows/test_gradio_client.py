@@ -14,7 +14,9 @@ from tests.support.fake_api import OPTIONS
 pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 Q1 = "What is the agreement price for each product on agreement 0000012345?"
 # gradio_client leaves out the state and the six option buttons: 11 outputs remain.
-CHAT, RESULTS, TRACE, DOWNLOADS, HISTORY, CARD = 0, 2, 5, 6, 8, 9
+# gradio_client hides gr.State and the hidden option buttons, so the visible order is:
+# chatbot, msg, results, note, sql, trace, calls, request_picker, request_log, downloads, meter, history, card, ...
+CHAT, RESULTS, TRACE, DOWNLOADS, HISTORY, CARD = 0, 2, 5, 9, 11, 12
 
 
 def free_port() -> int:
@@ -51,7 +53,9 @@ def test_send_clarify_end_and_export_over_gradio(running: Client, fake_api) -> N
     frames = job.outputs()
     out = job.result()
     assert len(frames) >= 3  # streamed: progress frames before the answer
-    assert texts(out[CHAT])[-1] == "3 products are priced on agreement 0000012345."
+    answer = texts(out[CHAT])[-1]
+    assert answer.startswith("3 products are priced on agreement 0000012345.")
+    assert "class='req-tag'" in answer  # the request id is a small footer tag, not a title box
     table = out[RESULTS]["value"]
     assert table["headers"] == ["AGREEMENT_PROD_NUM", "AGREEMENT_DERIVED_EA_AMOUNT"]
     assert len(table["data"]) == 3 and "dbo.fact_agreement_item" in out[TRACE]

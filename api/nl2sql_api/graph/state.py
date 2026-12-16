@@ -72,6 +72,9 @@ class GraphState(TypedDict, total=False):
     attempts: int
     issues_seen: list[dict[str, Any]]
     result: dict[str, Any] | None  # summary + preview; full rows in the result store (result_ref)
+    review: dict[str, Any] | None  # result review: {answers_question, problem, fix_hint, source, caution}
+    review_rounds: int  # corrected queries asked for by the result review this turn
+    agent: dict[str, Any] | None  # analyst agent summary: steps, queries, how it ended, the query used
     answer: str | None
     answer_payload: dict[str, Any] | None  # typed blocks envelope (§5.6); Resume re-renders from this
     grounding_trace: dict[str, Any] | None
@@ -89,6 +92,7 @@ TURN_DEFAULTS: dict[str, Any] = {
     "mcp_context": None, "context_yaml": None, "grounding": None,
     "strategy": None, "clarify": None, "clarify_rounds": 0, "procedure": None, "params": {}, "generation": None,
     "sql": None, "validation": None, "db_error": None, "attempts": 0, "issues_seen": [], "result": None,
+    "review": None, "review_rounds": 0, "agent": None,
     "answer": None, "answer_payload": None, "grounding_trace": None, "not_documented": [],
     "log_ontology_gap": False, "status": None, "failure": None, "call_log": [],
 }

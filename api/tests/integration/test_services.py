@@ -336,11 +336,63 @@ def test_sum21_retries_then_succeeds(kit: Kit) -> None:
 
 def test_sum21_fails_after_three_attempts_and_stays_listed(kit: Kit) -> None:
     sid = new_session(kit, A, Q1)
-    kit.llm.fail_next(SUMMARY, Fail.RATE_LIMIT, times=3)
+    kit.llm.fail_next(SUMMARY, Fail.TIMEOUT, times=3)
     result = kit.services.chat.end(A, sid)
     assert result.status == "failed" and result.attempts == 3
     (view,) = kit.services.history.list_sessions(A)
     assert view.session_id == sid and view.summary_label == "pending"
+
+
+def test_sum21_rate_limit_stops_at_once_and_retries_after_the_cool_down(kit: Kit) -> None:
+    """A provider 429: no quick retries (they would fail too and eat chat's quota). The job stays pending
+    with a cool-down, the sweeper leaves it alone until then, and then finishes it without anyone acting."""
+    sid = new_session(kit, A, Q1)
+    kit.llm.fail_next(SUMMARY, Fail.RATE_LIMIT, times=1)
+    result = kit.services.chat.end(A, sid)
+    assert result.status == "pending" and result.attempts == 1
+    assert len(kit.llm.calls_for(SUMMARY)) == 1
+    (view,) = kit.services.history.list_sessions(A)
+    assert view.summary_label == "pending"
+    row = summary_row(kit, sid)
+    cool = kit.settings.SUMMARY_RATE_LIMIT_COOLDOWN_MIN
+    assert row.lease_token is None and timedelta(minutes=cool - 1) < row.lease_until - utcnow() <= timedelta(minutes=cool)
+
+    started = time.monotonic()
+    assert kit.services.chat.end(A, sid).status == "pending"  # ending again during the cool-down returns at once
+    assert time.monotonic() - started < 2 and len(kit.llm.calls_for(SUMMARY)) == 1
+    assert kit.services.jobs.sweep() == []  # not before the cool-down
+
+    with freeze_time(utcnow() + timedelta(minutes=cool + 1)):
+        assert kit.services.jobs.sweep() == [sid]
+        kit.services.jobs.wait()
+    assert summary_row(kit, sid).status == "done"
+
+
+def test_sum21_rate_limit_honours_a_longer_retry_after(kit: Kit, monkeypatch) -> None:
+    from tests.support import stub_llm
+
+    real = stub_llm.StubLLMRateLimited.__init__
+    monkeypatch.setattr(stub_llm.StubLLMRateLimited, "__init__",
+                        lambda self, retry_after_s=0.0: real(self, retry_after_s=3 * 3600.0))  # provider: 3 hours
+    sid = new_session(kit, A, Q1)
+    kit.llm.fail_next(SUMMARY, Fail.RATE_LIMIT, times=1)
+    kit.services.chat.end(A, sid)
+    wait = summary_row(kit, sid).lease_until - utcnow()
+    assert timedelta(hours=2, minutes=59) < wait <= timedelta(hours=3)
+
+
+def test_sum21_rate_limit_gives_up_on_a_long_quiet_session(kit: Kit) -> None:
+    sid = new_session(kit, A, Q1)
+    quiet = kit.settings.SUMMARY_RATE_LIMIT_GIVE_UP_H + 1
+    with kit.store.sessions.begin() as db:
+        db.execute(update(ChatSession).where(ChatSession.session_id == sid).values(
+            last_activity_at=utcnow() - timedelta(hours=quiet)))
+    kit.llm.fail_next(SUMMARY, Fail.RATE_LIMIT, times=1)
+    result = kit.services.chat.end(A, sid)
+    assert result.status == "failed" and result.attempts == 1
+    assert kit.services.jobs.retry_failed() == [sid]  # the admin retry still brings it back
+    kit.services.jobs.wait()
+    assert summary_row(kit, sid).status == "done"
 
 
 def test_sum22_admin_retry_recovers_failed_summaries(kit: Kit) -> None:

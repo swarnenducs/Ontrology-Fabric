@@ -1,7 +1,11 @@
 {
+  "ANALYST_AGENT_PROMPT": {
+    "version": "1.0",
+    "fingerprint": "72c71f563684bf2af244e4bdb928b1722854afeb34652639d30b50978765201c"
+  },
   "ANSWER_SYNTHESIS_PROMPT": {
-    "version": "2.0",
-    "fingerprint": "b961e6c90d73fb84298b08e23b7d7a8917baf1f7b3e16f6d68e5468f4cba7714"
+    "version": "2.3",
+    "fingerprint": "057bb07cda47ae74ca695dbf942bc24990c8d927ad404cb8c3f39fe360498b81"
   },
   "CONTEXT_COMPACTION_PROMPT": {
     "version": "1.0",
@@ -11,28 +15,40 @@
     "version": "2.0",
     "fingerprint": "5ed7b3d5ae01473a45b2583aa6d1fedf24e7f9e0375d40ac1f225a0c7a5f0012"
   },
+  "DRAFT_EMAIL_PROMPT": {
+    "version": "1.1",
+    "fingerprint": "e7c5a410cb3505b56a708a92194ad2d4c67e4d382f03b69567f2c47314c75464"
+  },
+  "EXPLAIN_TURN_PROMPT": {
+    "version": "1.1",
+    "fingerprint": "486ecb21da7fc91313527afab7fe3de463650979998b504482dde3caece3e202"
+  },
   "GROUNDING_PROMPT": {
     "version": "2.0",
     "fingerprint": "8ec33906443fc358b73ecef9740a637e43cc622258d938e1b129ddb400bb6893"
   },
   "INTENT_ROUTER_PROMPT": {
-    "version": "2.4",
-    "fingerprint": "df32402588156b48f297ca2a38e3847f8912528861388e8118fac3d98f5282c3"
+    "version": "2.6",
+    "fingerprint": "2c35170629f4466bc98595858e5d218a12df668849f7933532cb119d2cde22c1"
   },
   "PROCEDURE_PARAM_PROMPT": {
     "version": "1.0",
     "fingerprint": "f36431c21635f75255fab8a262fce65684851ba76f4a3496b1bf731f16889285"
+  },
+  "RESULT_REVIEW_PROMPT": {
+    "version": "1.0",
+    "fingerprint": "2014f9c7676e6320195051fd687edb0f4952b443676c6a636d30ecae33a701d8"
   },
   "SESSION_SUMMARY_PROMPT": {
     "version": "2.0",
     "fingerprint": "6d05b2a18a4dab5be2c2d2c5b01bb7f5d8d760e939585b9cb09aaa2528170085"
   },
   "SQL_CORRECTION_PROMPT": {
-    "version": "2.0",
-    "fingerprint": "fe824cfacbbc53f3da154a715a03bf5e5b64f4d04fe4ed89a7bf10016b28dc6b"
+    "version": "2.1",
+    "fingerprint": "20305b1504d36eb37ecbcb73b991b2e5c65a958a33338beec32ac6ffb02a29c1"
   },
   "SQL_GENERATION_PROMPT": {
-    "version": "2.0",
-    "fingerprint": "bac713b81bed327c3e151a50dea28087d48bec01b6b9a2da32080db706bc2662"
+    "version": "2.1",
+    "fingerprint": "9f2c6bcfc18be61168189d02fef26b83f8c74745a36a6de225449aaa419dfe1f"
   }
 }

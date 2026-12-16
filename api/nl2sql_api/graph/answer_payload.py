@@ -14,8 +14,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 PAYLOAD_VERSION = "1.0"
-CHAT_TABLE_ROWS = 20
-CHAT_TABLE_COLS = 8
+CHAT_TABLE_ROWS = 10  # rows shown inline under the answer; more rows -> an offer of every row in Excel
+CHAT_TABLE_COLS = 12
 CHAT_LIST_ITEMS = 50
 NULL_DISPLAY = "—"
 
@@ -187,6 +187,11 @@ def _label(name: str) -> str:
     return re.sub(r"[_\s]+", " ", (name or "").strip()).strip().title() or "Value"
 
 
+def column_label(name: str) -> str:
+    """Business label of a result column (``AGREEMENT_PROD_NUM`` -> ``Agreement Prod Num``)."""
+    return _label(name)
+
+
 # ------------------------------------------------------------------------------------ shape → blocks
 
 
@@ -218,11 +223,13 @@ def blocks_from_result(
         blocks.extend(_shape_blocks(cols, raw_rows, total, was_trunc, title=label,
                                     session_id=session_id, request_id=request_id, set_index=i if len(sets) > 1 else None))
 
-    if truncated and not any(b.get("type") == "notice" and b.get("code") == "TRUNCATED" for b in blocks):
+    if truncated and not any(b.get("type") == "notice" and b.get("code") in ("TRUNCATED", "MORE_ROWS")
+                             for b in blocks):
         total = row_count if row_count is not None else (len(rows) if rows is not None else 0)
         blocks.append(notice_block(
-            "info", "TRUNCATED", "Preview truncated",
-            f"Showing a preview of {total:,} rows. Open Results or download CSV/XLSX for the full set."))
+            "info", "TRUNCATED", "Partial result",
+            f"This shows the first {total:,} rows the answer can hold. Narrow the question (for example by "
+            "period or customer) to see the rest."))
     if (row_count == 0 or (row_count is None and not rows)) and not result_sets:
         if not any(b.get("type") == "notice" for b in blocks):
             blocks.append(notice_block("warning", "EMPTY", "No rows", "The query returned no rows."))
@@ -324,11 +331,20 @@ def _shape_blocks(
         if total_rows > CHAT_TABLE_ROWS:
             block["next_page_url"] = f"{base}?page=2&page_size=50{set_q}"
     out = [block]
-    if block["truncated"] and total_rows > CHAT_TABLE_ROWS:
-        out.append(notice_block(
-            "info", "TRUNCATED", "Preview truncated",
-            f"Showing a preview of {total_rows:,} rows × {n_cols} columns. Open Results or download CSV/XLSX."))
+    if total_rows > CHAT_TABLE_ROWS:
+        out.append(more_rows_offer(total_rows, len(typed_rows), capped=truncated))
     return out
+
+
+def more_rows_offer(total_rows: int, shown: int, *, capped: bool = False) -> dict[str, Any]:
+    """The chat shows a short preview; this offers every row as an Excel file (answered by a plain "yes").
+    The message must keep ending with the words in ``followup_routing.FULL_RESULTS_OFFER``."""
+    limit = (" That is as many rows as one answer can hold; narrow the question (for example by period or "
+             "customer) to see the rest.") if capped else ""
+    return notice_block(
+        "info", "MORE_ROWS", "More rows available",
+        f"This result has {total_rows:,} rows and the chat shows the first {shown}.{limit} "
+        f"Would you like all {total_rows:,} rows in Excel?")
 
 
 def notice_block(level: str, code: str, title: str, message: str) -> dict[str, Any]:
@@ -435,6 +451,8 @@ def plain_text_from_blocks(blocks: list[dict[str, Any]]) -> str:
                 parts.append("Options: " + ", ".join(str(o) for o in b["options"]))
         elif t == "file":
             parts.append(f"Download: {b.get('file_name') or b.get('file_id')} ({b.get('download_url')})")
+        elif t == "email":
+            parts.append(str(b.get("markdown") or b.get("body_text") or ""))
         else:
             parts.append(f"Unrecognised response type `{t}`.")
     return "\n\n".join(p for p in parts if p).strip()

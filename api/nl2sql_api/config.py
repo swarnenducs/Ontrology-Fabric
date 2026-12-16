@@ -72,7 +72,10 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = Field("openai", pattern=_PROVIDER_ID)
     LLM_CHAT_MODEL: str | None = None  # model name; for azure_openai the deployment name
     LLM_API_KEY: SecretStr | None = None  # empty: the provider's own env var / Entra (azure_openai)
-    LLM_TEMPERATURE: float | None = Field(0.1, ge=0.0, le=2.0)
+    # 0 = most literal, least inventive output (hallucination control). Empty for models that reject it.
+    LLM_TEMPERATURE: float | None = Field(0.0, ge=0.0, le=2.0)
+    # Same question, same answer as far as the provider allows (OpenAI / Azure OpenAI only). Empty: no seed.
+    LLM_SEED: int | None = Field(7, ge=0)
     LLM_TIMEOUT_S: int = Field(60, ge=1, le=600)
     LLM_MAX_RETRIES: int = Field(2, ge=0, le=10)
 
@@ -127,10 +130,12 @@ class Settings(BaseSettings):
     )
     # When true, NOT_DOCUMENTED chat replies include the ontology-gap / extract-failure detail.
     # Gaps are always written to OntologyBacklog + request logs either way.
-    # Env: ONTOLOGY_GAP_SHOW=true  (alias: ontology_gap_show)
-    ONTOLOGY_GAP_SHOW: bool = Field(
+    # Env: IPP_ONTO_GAP_SHOW=true. Not ONTOLOGY_*: ontology settings belong to the MCP server, and the API's
+    # config test rejects that prefix. The old names still work so existing .env files need no change.
+    IPP_ONTO_GAP_SHOW: bool = Field(
         True,
-        validation_alias=AliasChoices("ONTOLOGY_GAP_SHOW", "ontology_gap_show"),
+        validation_alias=AliasChoices("IPP_ONTO_GAP_SHOW", "ipp_onto_gap_show",
+                                      "ONTOLOGY_GAP_SHOW", "ontology_gap_show"),
     )
 
     # --- Context window & summaries (plan.md §9.4) ------------------------------------
@@ -143,11 +148,23 @@ class Settings(BaseSettings):
     SUMMARY_LEASE_S: int = Field(120, ge=5, le=3600)  # a crashed summariser frees the session after this
     SUMMARY_JOB_WORKERS: int = Field(2, ge=1, le=16)
     SUMMARY_SWEEP_INTERVAL_S: int = Field(60, ge=5)  # picks up pending jobs and idle sessions
+    # Provider rate limit (429): no quick retries; the sweeper tries again after this cool-down (or the
+    # provider's Retry-After when longer), and gives up once the session has been quiet this many hours.
+    SUMMARY_RATE_LIMIT_COOLDOWN_MIN: int = Field(15, ge=1, le=1440)
+    SUMMARY_RATE_LIMIT_GIVE_UP_H: int = Field(24, ge=1, le=720)
     SESSION_LOCK_TTL_S: int = Field(900, ge=30)  # longest a turn may hold its session (then the lock expires)
     RETENTION_DAYS: int = Field(90, ge=1)  # POST /admin/retention/purge: sessions idle or deleted this long
     SQL_MAX_ATTEMPTS: int = Field(3, ge=1)  # generation + corrections, shared by validation and DB errors
     CLARIFY_MAX_ROUNDS: int = Field(3, ge=1)  # clarification questions per turn before giving up
     ANSWER_PREVIEW_ROWS: int = Field(50, ge=1, le=1000)  # rows the answer prompt sees (plan.md §11)
+    # Result review: code checks plus one model call ask whether the result answers the question; a no
+    # triggers one corrected query, then a caution note. The reviewer never changes figures.
+    ANSWER_REVIEW_ENABLED: bool = True
+    # Analyst agent: after grounding, one agent writes, runs, checks and refines the query (tools over MCP)
+    # instead of the fixed generate -> validate -> correct -> execute -> review chain. Off until the
+    # real-model conversation scores show it is better.
+    ANALYST_AGENT_ENABLED: bool = False
+    ANALYST_AGENT_MAX_STEPS: int = Field(8, ge=2, le=20)  # model steps per question, finish included
 
     _admin_keys: tuple[AdminKeyHash, ...] = PrivateAttr(default=())
 

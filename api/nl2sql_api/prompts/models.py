@@ -30,6 +30,9 @@ Intent = Literal[
     "result_followup",
     "refine_previous",
     "help",
+    # Business write-ups over an earlier answer (not open-ended chat).
+    "draft_email",
+    "full_results",
 ]
 
 ExplainFocus = Literal["all", "filters", "objects", "formula", "sql", "time_window", "corrections"]
@@ -150,6 +153,60 @@ class AnswerSynthesis(_Out):
     highlights: list[str] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
     follow_ups: list[str] = Field(default_factory=list, max_length=3)
+
+
+class ResultReview(_Out):
+    """RESULT_REVIEW_PROMPT: does the query result answer what the user asked?
+
+    The reviewer never changes figures; a no only triggers one corrected query or a caution note.
+    """
+
+    answers_question: bool
+    problem: str = Field("", description="what the result gets wrong, in one sentence; empty when it answers")
+    fix_hint: str = Field("", description="how the query should change, in one sentence; empty when it answers")
+
+
+class AnalystConclusion(_Out):
+    """ANALYST_AGENT_PROMPT: the arguments of the agent's ``finish`` tool (how its work ended)."""
+
+    status: Literal["answered", "needs_clarification", "not_documented"]
+    query_id: str | None = Field(None, description="the run_query id whose result answers the question, e.g. Q2")
+    summary: str = Field("", description="what that result shows, in one or two business sentences")
+    assumptions: list[str] = Field(default_factory=list, max_length=5,
+                                   description="choices made for the user, e.g. which measure means impact")
+    fallback_note: str | None = Field(None, description="when the exact ask was empty, what is shown instead")
+    clarifying_question: str | None = None
+    options: list[str] = Field(default_factory=list, max_length=5)
+    not_documented_reason: str | None = None
+
+
+# --------------------------------------------------------------------------- 6b. business follow-ups
+
+
+class ExplainTurnOutput(_Out):
+    """EXPLAIN_TURN_PROMPT: an earlier answer explained for a pricing analyst / business user.
+
+    Every number must come from the facts or the result rows given to the prompt (checked in code).
+    """
+
+    headline: str = Field(min_length=1, description="one sentence: what the answer shows, in business terms")
+    key_points: list[str] = Field(min_length=1, max_length=6)
+    how_it_was_worked_out: list[str] = Field(default_factory=list, max_length=5,
+                                             description="plain-language steps, no table/column names or SQL")
+    keep_in_mind: list[str] = Field(default_factory=list, max_length=4)
+    next_questions: list[str] = Field(default_factory=list, max_length=3)
+
+
+class EmailDraftOutput(_Out):
+    """DRAFT_EMAIL_PROMPT: a ready-to-send business email about an earlier answer."""
+
+    subject: str = Field(min_length=1, max_length=140)
+    recipient: str | None = Field(default=None, description="who the email is for, if the user said so")
+    greeting: str = Field(min_length=1)
+    body: list[str] = Field(min_length=1, max_length=8, description="paragraphs; plain business language")
+    key_figures: list[str] = Field(default_factory=list, max_length=8)
+    closing: str = Field(min_length=1)
+    sign_off: str = "[Your name]"
 
 
 # --------------------------------------------------------------------------- 7. documents

@@ -101,7 +101,7 @@
 | ID | Check | Level | Env | Pass criteria | Gate |
 |---|---|---|---|---|---|
 | SUM-20 | Idempotency | I | L+A | Calling end twice concurrently, or end + new-session trigger at once → one row, one LLM summarisation for the same `covered_through_request_id` | PR |
-| SUM-21 | Retry on LLM failure | I | L | Stub fails twice then succeeds → `status=done`, `attempts=3`; fails 3 times → `status=failed`, still listed as "summary pending" | PR |
+| SUM-21 | Retry on LLM failure | I | L | Stub fails twice then succeeds → `status=done`, `attempts=3`; fails 3 times (timeouts) → `status=failed`, still listed as "summary pending". Provider rate limit (HTTP 429): one try only, job stays `pending` with a cool-down (`SUMMARY_RATE_LIMIT_COOLDOWN_MIN`, or the provider's Retry-After when longer), the sweeper finishes it afterwards; a session quiet longer than `SUMMARY_RATE_LIMIT_GIVE_UP_H` → `failed`. A "429" inside an error message is not a rate limit | PR |
 | SUM-22 | Admin retry | I | L+A | `POST /admin/summaries/retry` turns `failed` rows into `done` once the stub recovers | PR |
 | SUM-23 | Background job survives restart | I | L+A | Kill the app while a summary is `pending` → after restart the job is picked up (status not stuck as `pending` for longer than 5 minutes) | REL |
 

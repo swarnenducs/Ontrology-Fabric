@@ -8,6 +8,7 @@
 #   ./ALL_APP_RUN.sh --reinstall
 #   ./ALL_APP_RUN.sh --no-migrate
 #   ./ALL_APP_RUN.sh --skip-install
+#   ./ALL_APP_RUN.sh --no-web        # skip the React web app (web/, needs Node.js 18+)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,10 +24,11 @@ NO_MIGRATE=0
 DO_STOP=0
 REINSTALL=0
 SKIP_INSTALL=0
+NO_WEB=0
 PYTHON_OVERRIDE="${PYTHON:-}"
 
 usage() {
-  echo "Usage: $0 [--no-migrate] [--stop] [--reinstall] [--skip-install] [--python /path/to/python]"
+  echo "Usage: $0 [--no-migrate] [--stop] [--reinstall] [--skip-install] [--no-web] [--python /path/to/python]"
   exit 2
 }
 
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --stop) DO_STOP=1; shift ;;
     --reinstall) REINSTALL=1; shift ;;
     --skip-install) SKIP_INSTALL=1; shift ;;
+    --no-web) NO_WEB=1; shift ;;
     --python) PYTHON_OVERRIDE="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "Unknown arg: $1"; usage ;;
@@ -65,7 +68,7 @@ wait_port() {
 }
 
 stop_apps() {
-  for name in mcp api ui; do
+  for name in mcp api ui web; do
     local pidfile="${LOG_DIR}/${name}.pid"
     if [[ -f "$pidfile" ]]; then
       local pid
@@ -80,11 +83,11 @@ stop_apps() {
     fi
   done
   if command -v lsof >/dev/null 2>&1; then
-    for port in 8001 8000 7860; do
+    for port in 8001 8000 7860 5173; do
       lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | xargs -r kill -9 2>/dev/null || true
     done
   fi
-  echo "Stopped MCP / API / UI (if they were running)."
+  echo "Stopped MCP / API / UI / Web (if they were running)."
 }
 
 find_bootstrap_python() {
@@ -223,15 +226,36 @@ echo "Starting UI on :7860…"
 )
 wait_port 7860 90
 
+WEB_UP=0
+if [[ "$NO_WEB" -eq 0 ]]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "Node.js not found: skipping the React web app (install Node 18+, or pass --no-web)."
+  else
+    if [[ ! -d "${ROOT}/web/node_modules" ]]; then
+      echo "Installing web dependencies (npm ci)…"
+      (cd "${ROOT}/web" && npm ci)
+    fi
+    echo "Starting React web app on :5173…"
+    (
+      cd "${ROOT}/web"
+      npm run dev -- --host 127.0.0.1 --port 5173 --strictPort >>"${LOG_DIR}/web.log" 2>&1 &
+      echo $! >"${LOG_DIR}/web.pid"
+    )
+    wait_port 5173 90
+    WEB_UP=1
+  fi
+fi
+
 echo ""
 echo "All apps running (venv: ${VENV_DIR}):"
 echo "  MCP  http://127.0.0.1:8001/mcp"
 echo "  API  http://127.0.0.1:8000/docs   (health: /health)"
 echo "  UI   http://127.0.0.1:7860"
+if [[ "$WEB_UP" -eq 1 ]]; then echo "  Web  http://127.0.0.1:5173   (React)"; fi
 echo "Logs:  ${LOG_DIR}"
 echo "Stop:  Ctrl+C  or  ./ALL_APP_RUN.sh --stop"
 echo ""
-echo "Foreground keeper — Ctrl+C stops all three."
+echo "Foreground keeper — Ctrl+C stops them all."
 tail -n 0 -F "${LOG_DIR}/mcp.log" "${LOG_DIR}/api.log" "${LOG_DIR}/ui.log" &
 TAIL_PID=$!
 wait "$(cat "${LOG_DIR}/api.pid")" || true

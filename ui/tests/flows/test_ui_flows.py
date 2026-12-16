@@ -46,7 +46,7 @@ def test_ui01_ask_streams_progress_then_answer_with_details(controller: UiContro
     assert any("Finding the documented data" in p["content"] for p in progress)
     out = frames[-1]
     assert out[CHAT][0]["role"] == "user" and out[CHAT][0]["content"].startswith(Q1)
-    assert "`req " in out[CHAT][0]["content"] and "req " in out[CHAT][0]["metadata"]["title"]
+    assert out[CHAT][0]["content"] == Q1 and "title" not in out[CHAT][0].get("metadata", {})
     steps = out[CHAT][1]
     assert steps["metadata"] == {"title": "Steps", "status": "done"} and steps["content"].count("✓") >= 4
     assert "**API hits**" in steps["content"] and "POST /v1/sessions" in steps["content"]
@@ -58,7 +58,8 @@ def test_ui01_ask_streams_progress_then_answer_with_details(controller: UiContro
     assert "`INTENT_ROUTER_PROMPT`" in out[CALLS] and "`resolve_ontology`" in out[CALLS]
     assert '"request_id"' in out[REQ_LOG] and "llm/INTENT_ROUTER_PROMPT" in out[REQ_LOG]
     assert "url_hit" in out[REQ_LOG] or "POST /v1/sessions" in out[REQ_LOG] or "ui/respond" in out[REQ_LOG]
-    assert out[STATE]["selected_request_id"] and "`req " in out[CHAT][0]["content"]
+    rid = out[STATE]["selected_request_id"]
+    assert rid and f"req {rid[:8]}</span>" in out[CHAT][2]["content"]  # answer footer tag, no emoji
     assert "Local" in out[HEADER] and "as of 2026-10-19" in out[HEADER] and "local-dev" in out[HEADER]
     assert out[ENV]["value"] == "Local"
     assert "POST /v1/sessions" in out[ACTIVITY] or "Recent hits" in out[ACTIVITY]
@@ -122,7 +123,7 @@ def test_ui03_history_labels_and_search(controller: UiController, fake_api: Fake
     out = controller.load(new_state())
     labels = [label for label, _ in out[HISTORY]["choices"]]
     assert labels == ["Today · Revenue by agreement ✓", "This week · Margins by franchise ◐",
-                      "Older · Expiring contracts ⏳"]
+                      "Older · Expiring contracts ○"]
     out = controller.search("margins", out[STATE])
     assert [label for label, _ in out[HISTORY]["choices"]] == ["This week · Margins by franchise ◐"]
     out = controller.search("revenue was", out[STATE])  # summary text is searched too
@@ -223,7 +224,7 @@ def test_exports_download_through_the_api(controller: UiController, fake_api: Fa
 def test_export_without_results_shows_the_api_message(controller: UiController) -> None:
     out = controller.new_chat(started(controller))
     out = controller.export("pdf", out[STATE])
-    assert contents(out)[-1] == "⚠️ There are no results to export yet."
+    assert contents(out)[-1] == "**Problem:** There are no results to export yet."
 
 
 def test_feedback_on_an_answer(controller: UiController, fake_api: FakeApi) -> None:
@@ -283,7 +284,7 @@ def test_api_down_is_a_friendly_message(local_settings, tmp_path) -> None:
 
     ctl = UiController(local_settings, transport=httpx.MockTransport(down), download_root=tmp_path)
     out = ctl.load(new_state())
-    assert contents(out) == ["⚠️ The service is not reachable right now. Please try again in a moment."]
+    assert contents(out) == ["**Problem:** The service is not reachable right now. Please try again in a moment."]
 
 
 def test_download_names_are_safe_and_keep_the_format() -> None:
@@ -295,3 +296,60 @@ def test_download_names_are_safe_and_keep_the_format() -> None:
     assert download_name({"format": "pdf", "file_name": f"{up}\\{up}/evil.exe"}, "x") == "evil.exe.pdf"
     assert download_name({"format": "pptx", "file_name": None}, "report-1a2b.pptx") == "report-1a2b.pptx"
     assert download_name({"format": "pdf"}, "") == "report.pdf"
+
+
+def test_long_answer_offers_excel_and_one_click_yes_downloads_it(controller: UiController, fake_api: FakeApi) -> None:
+    state = started(controller)
+    out = last(controller.send("Show all products on agreement 0000012345 with their prices", state))
+    answer = contents(out)[-1]
+    # business words first, then a 10-row table, then the offer
+    assert answer.index("3 products are priced") < answer.index("| Product |") < answer.index("in Excel?")
+    assert answer.count("| 0000000000001") == 10 and "Showing 10 of 25 rows" in answer
+    assert out[BTN0]["visible"] and out[BTN0]["value"] == "Yes, all 25 rows in Excel"
+    assert not out[BTN0 + 1]["visible"]
+    offered = out[STATE]["selected_request_id"]
+
+    out = last(controller.clarify(0, out[STATE]))  # the button just replies "yes"
+    assert contents(out)[-3] == "yes"  # question, steps, answer
+    assert "Excel file: results-" in contents(out)[-1] and "(25 rows)" in contents(out)[-1]
+    assert fake_api.downloads == [(offered, "xlsx")]
+    assert Path(out[DOWNLOADS][-1]).name.endswith(".xlsx") and Path(out[DOWNLOADS][-1]).read_bytes().startswith(b"PK")
+    assert not out[BTN0]["visible"]  # the offer is used up
+
+
+def test_short_answer_offers_nothing(controller: UiController, fake_api: FakeApi) -> None:
+    state = started(controller)
+    out = last(controller.send(Q1, state))
+    assert "in Excel?" not in contents(out)[-1] and not out[BTN0]["visible"]
+
+
+# ---------------------------------------------------------------------- stop and edit
+def test_stop_drops_the_half_answer_and_gives_the_question_back(controller: UiController, fake_api: FakeApi) -> None:
+    state = started(controller)
+    before = len(state["chat"])
+    gen = controller.send("What is the agreement price for each product on agreement 0000012345?", state)
+    for out in gen:  # the user stops once the session exists and the answer is on its way
+        if out[STATE].get("session_id"):
+            break
+    gen.close()  # what Gradio's cancel does to the running handler
+    out = controller.stop(out[STATE])
+    assert fake_api.stops == [out[STATE]["session_id"]]  # the server was told to stop the turn
+    assert len(out[CHAT]) == before  # the question and its progress line are gone from the chat
+    assert out[MSG]["value"] == "What is the agreement price for each product on agreement 0000012345?"
+    assert out[STATE]["running"] is None
+
+
+def test_stop_with_nothing_running_changes_nothing(controller: UiController, fake_api: FakeApi) -> None:
+    state = started(controller)
+    out = controller.stop(state)
+    assert fake_api.stops == [] and out[STATE]["running"] is None
+
+
+def test_editing_a_sent_question_asks_the_edited_one(controller: UiController, fake_api: FakeApi) -> None:
+    state = started(controller)
+    state = last(controller.send("What is the agreement price for each product on agreement 0000012345?", state))[STATE]
+    out = last(controller.edit(0, "What is the agreement price for each product on agreement 0000012346?", state))
+    users = [m["content"] for m in out[CHAT] if m["role"] == "user"]
+    assert users[-2:] == ["What is the agreement price for each product on agreement 0000012345?",
+                          "What is the agreement price for each product on agreement 0000012346?"]
+    assert out[CHAT][-1]["role"] == "assistant" and out[STATE]["running"] is None

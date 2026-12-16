@@ -13,31 +13,37 @@ from nl2sql_ui.renderers import envelope_from_event, render_blocks
 LOCAL_ONLY_MARKERS = ("UNAVAILABLE_LOCALLY", "LOCAL_UNSUPPORTED")
 COMPACTION_NOTE = "Earlier turns were summarized to keep the conversation within limits."
 SIGN_IN_AGAIN = "Your sign-in has expired. Please sign in again."
-LABEL_ICONS = {"final": "✓", "provisional": "◐", "pending": "⏳", "none": "·"}
+LABEL_ICONS = {"final": "✓", "provisional": "◐", "pending": "○", "none": "·"}
 LABEL_TEXT = {"final": "Final summary", "provisional": "Provisional summary (the session continued or is still open)",
               "pending": "Summary pending", "none": "No summary yet"}
 # Canonical prompts from ``eval/example_queries.json`` (kept as query text).
 EXAMPLE_QUESTIONS = example_query_texts()
+# Starter chips in the empty chat (label, question): short documented questions that answer locally.
+STARTER_QUESTIONS = [
+    ("Agreement prices", "What is the agreement price for each product on agreement 0000012345?"),
+    ("Customers on an agreement", "Which end customers are covered by agreement 0000012345?"),
+    ("Margin by franchise", "Gross margin % by franchise for the last 12 months"),
+    ("What a code means", "What does ZBGP mean?"),
+]
 
 
 def user_message(text: str) -> dict[str, Any]:
     return {"role": "user", "content": text}
 
 
+def request_tag(request_id: str) -> str:
+    return f"<span class='req-tag' title='{request_id}'>req {request_id[:8]}</span>"
+
+
 def with_request_id(msg: dict[str, Any], request_id: str) -> dict[str, Any]:
-    """Attach the turn UUID so it is visible in the chat bubble (title + footer)."""
-    if not request_id:
+    """Attach the turn id as a small footer tag (Details ▸ Request logs looks it up). No ``metadata`` title:
+    in Gradio a title turns the message into a collapsed box and hides the answer."""
+    if not request_id or msg.get("role") != "assistant":
         return msg
     out = dict(msg)
-    meta = dict(out.get("metadata") or {})
-    title = meta.get("title") or ("You" if out.get("role") == "user" else "Assistant")
-    if "req " not in str(title):
-        meta["title"] = f"{title} · req {request_id[:8]}"
-    out["metadata"] = meta
     body = str(out.get("content") or "")
-    marker = f"`req {request_id}`"
-    if marker not in body and request_id not in body:
-        out["content"] = f"{body}\n\n{marker}"
+    if request_id[:8] not in body:
+        out["content"] = f"{body}\n\n{request_tag(request_id)}"
     return out
 
 
@@ -101,20 +107,11 @@ def terminal_message(event: str, data: dict[str, Any]) -> dict[str, Any]:
         text = render_blocks(envelope["blocks"])
         if event == "answer" and data.get("files") and "Downloads" not in text:
             text += "\n\nThe files are in the **Downloads** tab."
-        meta = None
-        status = envelope.get("status")
-        if status == "not_documented":
-            meta = {"title": "Not documented"}
-        elif status == "unavailable":
-            meta = {"title": "Not available locally"}
-        elif status == "error":
-            meta = {"title": "Could not answer"}
-            if "Try rephrasing" not in text and event == "error":
-                text += "\n\nTry rephrasing it, or name the measure and the filter you mean."
-        msg: dict[str, Any] = {"role": "assistant", "content": text or (data.get("answer") or "")}
-        if meta:
-            msg["metadata"] = meta
-        return msg
+        # Plain messages only: a ``metadata`` title would fold the reply into a collapsed box. The notice
+        # block already carries the title ("Not documented", "Could not answer", ...).
+        if envelope.get("status") == "error" and "Try rephrasing" not in text and event == "error":
+            text += "\n\nTry rephrasing it, or name the measure and the filter you mean."
+        return {"role": "assistant", "content": text or (data.get("answer") or "")}
     # Absolute fallback (should be rare)
     if event == "answer":
         text = data.get("answer") or ""
@@ -130,19 +127,17 @@ def terminal_message(event: str, data: dict[str, Any]) -> dict[str, Any]:
     if event == "not_documented":
         reason = (data.get("message") or "").removeprefix("NOT_DOCUMENTED:").strip()
         return {"role": "assistant", "content": (
-            f"ℹ️ **Not documented.** This isn't documented in the Gold Layer ontology: {reason}\n\n"
-            "It has been logged for the data team."), "metadata": {"title": "Not documented"}}
+            f"**Not documented.** This isn't documented in the Gold Layer ontology: {reason}\n\n"
+            "It has been logged for the data team.")}
     message = data.get("message") or "The question could not be answered."
     if any(m in message for m in LOCAL_ONLY_MARKERS):
-        return {"role": "assistant", "content": f"ℹ️ **Available only in the Azure environment.** {message}",
-                "metadata": {"title": "Not available locally"}}
-    return {"role": "assistant", "content": f"⚠️ **The question could not be answered.** {message}\n\n"
-                                            "Try rephrasing it, or name the measure and the filter you mean.",
-            "metadata": {"title": "Could not answer"}}
+        return {"role": "assistant", "content": f"**Available only in the Azure environment.** {message}"}
+    return {"role": "assistant", "content": f"**The question could not be answered.** {message}\n\n"
+                                            "Try rephrasing it, or name the measure and the filter you mean."}
 
 
 def error_message(message: str) -> dict[str, Any]:
-    return {"role": "assistant", "content": f"⚠️ {message}", "metadata": {"title": "Problem"}}
+    return {"role": "assistant", "content": f"**Problem:** {message}"}
 
 
 def clarify_options(data: dict[str, Any]) -> list[str]:
@@ -332,3 +327,14 @@ def context_meter(ctx: dict[str, Any] | None) -> str:
     if ctx.get("compaction_count"):
         text += f" · {ctx['compaction_count']} compaction(s)"
     return text
+
+
+def quick_replies(payload: dict[str, Any] | None) -> list[dict[str, str]]:
+    """One-click answers to an offer in the answer: a ``MORE_ROWS`` notice ("Would you like all 250 rows in
+    Excel?") becomes a button that simply replies "yes"."""
+    blocks = (payload or {}).get("blocks") or []
+    if not any(b.get("type") == "notice" and b.get("code") == "MORE_ROWS" for b in blocks):
+        return []
+    total = next((b.get("total_rows") for b in blocks if b.get("type") == "table"), None)
+    label = f"Yes, all {int(total):,} rows in Excel" if total else "Yes, all rows in Excel"
+    return [{"label": label, "text": "yes"}]

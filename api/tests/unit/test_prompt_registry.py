@@ -20,7 +20,13 @@ pytestmark = [pytest.mark.env_local, pytest.mark.gate_pr]
 
 PLAN_PROMPTS = {"INTENT_ROUTER_PROMPT", "GROUNDING_PROMPT", "SQL_GENERATION_PROMPT", "SQL_CORRECTION_PROMPT",
                 "PROCEDURE_PARAM_PROMPT", "ANSWER_SYNTHESIS_PROMPT", "DOCUMENT_PLANNER_PROMPT", "SESSION_SUMMARY_PROMPT",
-                "CONTEXT_COMPACTION_PROMPT"}
+                "CONTEXT_COMPACTION_PROMPT",
+                # business follow-ups (feature/conversation-improved)
+                "EXPLAIN_TURN_PROMPT", "DRAFT_EMAIL_PROMPT",
+                # result review (does the result answer the question?)
+                "RESULT_REVIEW_PROMPT",
+                # analyst agent (writes, runs and checks queries with tools)
+                "ANALYST_AGENT_PROMPT"}
 NAMES = sorted(reg.PROMPTS)
 _OBJECT = re.compile(r"\b(?:(?:dbo|ml_pricing)\.[A-Za-z_]\w*|(?:dim|fact|gld|vw|usp|xref)_[A-Za-z0-9_]+)\b")
 _UPPER_SNAKE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")

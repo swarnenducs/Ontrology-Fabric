@@ -224,3 +224,7 @@ class ApiClient:
 
     def resume(self, session_id: str, answer: str) -> Iterator[tuple[str, dict[str, Any]]]:
         return self._stream(f"/v1/sessions/{session_id}/resume", {"answer": answer})
+
+    def stop(self, session_id: str) -> dict[str, Any]:
+        """Stop the session's running answer; returns once the session accepts a new message."""
+        return self._json("POST", f"/v1/sessions/{session_id}/stop")

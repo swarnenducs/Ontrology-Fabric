@@ -41,6 +41,7 @@ from nl2sql_api.db.session_models import (
     utcnow,
 )
 from nl2sql_api.graph.results import ResultStore, ResultStoreError
+from nl2sql_api.llm_errors import is_rate_limited, retry_after_s
 from nl2sql_api.prompts.models import SessionSummaryOutput
 from nl2sql_api.prompts.runner import StructuredLLM
 
@@ -228,6 +229,21 @@ class SummaryService:
                                                     SessionSummary.lease_token == token)
                        .values(updated_at=utcnow(), **values))
 
+    def _defer(self, session_id: str, token: str, trigger: str, wait_s: float) -> None:
+        """Keep the job pending but out of reach until ``now + wait_s``: the lease is dropped and
+        ``lease_until`` becomes a not-before time, which the sweeper (``pending_jobs``) already honours."""
+        with self.sessions.begin() as db:
+            db.execute(update(SessionSummary).where(SessionSummary.session_id == session_id,
+                                                    SessionSummary.lease_token == token)
+                       .values(status="pending", trigger=trigger, lease_token=None,
+                               lease_until=utcnow() + timedelta(seconds=wait_s), updated_at=utcnow()))
+
+    def _cooling_down(self, session_id: str) -> bool:
+        with self.sessions() as db:
+            row = db.scalars(select(SessionSummary).where(SessionSummary.session_id == session_id)).first()
+            return bool(row and row.status == "pending" and row.lease_token is None
+                        and row.lease_until is not None and row.lease_until > utcnow())
+
     # ------------------------------------------------------------------ summarise
     def summarize(self, session_id: str, trigger: str, *, wait: bool = True) -> SummaryResult | None:
         """Write (or return the current) final summary. ``None``: nothing to summarise, or (``wait=False``)
@@ -237,10 +253,13 @@ class SummaryService:
             if session is None or session.deleted_at is not None:
                 return None
             user_id = session.user_id
+            last_activity = session.last_activity_at
             sources = self._sources(db, session_id)
         if sources.latest is None and sources.snapshot is None:
             return None  # sessions with no turns get no summary (SUM-05)
         self._ensure_row(session_id, user_id)
+        if self._cooling_down(session_id):  # a rate-limited job waits for the sweeper; do not block the caller
+            return self.get(session_id)
         deadline = time.monotonic() + self.s.SUMMARY_LEASE_S
         while True:
             current = self.get(session_id)
@@ -267,9 +286,15 @@ class SummaryService:
                     name = type(exc).__name__
                     log.warning("summary of session %s, attempt %d failed: %s", session_id, attempt,
                                 exc if isinstance(exc, SummaryRejected) else name)
-                    # Do not burn provider quota: stop immediately on rate limits (chat needs the budget).
-                    if "ratelimit" in name.lower() or "429" in f"{name}: {exc}".lower():
-                        self._update(session_id, token, status="failed", trigger=trigger)
+                    # Provider rate limit: no quick retries (they fail too and eat the quota chat needs).
+                    # Park the job; the sweeper tries again after the cool-down, until the session has been
+                    # quiet too long, then it is failed (admin retry or a new chat can still bring it back).
+                    if is_rate_limited(exc):
+                        if utcnow() - last_activity > timedelta(hours=self.s.SUMMARY_RATE_LIMIT_GIVE_UP_H):
+                            self._update(session_id, token, status="failed", trigger=trigger)
+                        else:
+                            wait_s = max(self.s.SUMMARY_RATE_LIMIT_COOLDOWN_MIN * 60.0, retry_after_s(exc) or 0.0)
+                            self._defer(session_id, token, trigger, wait_s)
                         break
                     if attempt < self.s.SUMMARY_MAX_ATTEMPTS:
                         self.sleep(self.s.SUMMARY_RETRY_BASE_S * 2 ** (attempt - 1))
@@ -353,8 +378,9 @@ class SummaryService:
         with self.sessions() as db:
             ids = list(db.scalars(select(ChatSession.session_id).where(
                 ChatSession.deleted_at.is_(None), ChatSession.last_activity_at < cutoff)))
-            # Skip failed rows on the idle sweep so a provider 429 does not retry every minute and
-            # starve interactive chat. New-session / admin retry still re-queues failed summaries.
+            # Skip failed rows on the idle sweep: rate-limited jobs stay pending with a cool-down instead
+            # (see summarize), and other failures already had their quick retries. New-session / admin retry
+            # still re-queue failed summaries.
             return self._needs_summary(db, ids, include_failed=False)
 
     def pending_jobs(self) -> list[tuple[str, str]]:

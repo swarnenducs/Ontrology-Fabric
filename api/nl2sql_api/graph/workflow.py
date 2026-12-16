@@ -15,13 +15,14 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Callable
 
+from langchain_core.messages import RemoveMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
 from nl2sql_api.config import Settings
 from nl2sql_api.graph import nodes as n
-from nl2sql_api.graph.context import history_tokens
+from nl2sql_api.graph.context import history_tokens, request_id_of
 from nl2sql_api.graph import flow_logging
 from nl2sql_api.graph.nodes import Deps, Nodes
 from nl2sql_api.graph.state import GraphState
@@ -76,11 +77,16 @@ def build_graph(deps: Deps) -> StateGraph:
     max_attempts = deps.settings.SQL_MAX_ATTEMPTS
     g = StateGraph(GraphState)
     for name in ("manage_context", "build_turn_context", "intent_router", "ground_question", "clarify",
-                 "plan_strategy", "generate_sql", "validate_sql", "correct_sql", "execute_sql", "format_answer",
+                 "plan_strategy", "generate_sql", "validate_sql", "correct_sql", "execute_sql", "review_result",
+                 "format_answer",
                  "collect_params", "execute_procedure", "describe_object", "respond_not_documented", "respond_failure",
                  "plan_document", "call_ppt_mcp", "call_pdf_mcp", "summarize_session", "save_summary", "log_turn",
-                 "resolve_target_turn", "explain_turn", "result_followup", "rewrite_standalone", "help_answer"):
+                 "resolve_target_turn", "explain_turn", "result_followup", "rewrite_standalone", "help_answer",
+                 "draft_email", "full_results"):
         g.add_node(name, _sync_call_log(nd, getattr(nd, name), node_name=name))
+    agent = deps.settings.ANALYST_AGENT_ENABLED
+    if agent:  # only in the graph when switched on, so the classic graph (and its edge coverage) is unchanged
+        g.add_node("analyst_agent", _sync_call_log(nd, nd.analyst_agent, node_name="analyst_agent"))
     g._nl2sql_nodes = nd  # type: ignore[attr-defined]  # for TurnOutcome.calls after interrupt
 
     g.add_edge(START, "manage_context")
@@ -90,14 +96,21 @@ def build_graph(deps: Deps) -> StateGraph:
                             ["ground_question", "describe_object", "plan_document", "summarize_session",
                              "respond_failure", "resolve_target_turn", "help_answer"])
     g.add_conditional_edges("resolve_target_turn", n.route_after_resolve,
-                            ["explain_turn", "result_followup", "rewrite_standalone", "log_turn"])
+                            ["explain_turn", "result_followup", "rewrite_standalone", "draft_email", "full_results",
+                             "log_turn"])
     g.add_edge("explain_turn", "log_turn")
+    g.add_edge("draft_email", "log_turn")
+    g.add_edge("full_results", "log_turn")
     g.add_conditional_edges("result_followup", n.route_after_result_followup,
-                            ["log_turn", "ground_question", "respond_not_documented"])
+                            ["log_turn", "ground_question"])
     g.add_edge("rewrite_standalone", "ground_question")
     g.add_edge("help_answer", "log_turn")
-    g.add_conditional_edges("ground_question", n.route_grounding,
-                            ["clarify", "respond_not_documented", "collect_params", "plan_strategy", "respond_failure"])
+    g.add_conditional_edges("ground_question", partial(n.route_grounding, agent=agent),
+                            ["clarify", "respond_not_documented", "collect_params",
+                             "analyst_agent" if agent else "plan_strategy", "respond_failure"])
+    if agent:
+        g.add_conditional_edges("analyst_agent", n.route_agent,
+                                ["format_answer", "respond_not_documented", "clarify", "respond_failure"])
     g.add_conditional_edges("clarify", n.route_clarify, ["ground_question", "collect_params"])
     g.add_edge("plan_strategy", "generate_sql")
     g.add_conditional_edges("generate_sql", n.route_generated, ["validate_sql", "respond_failure"])
@@ -105,7 +118,8 @@ def build_graph(deps: Deps) -> StateGraph:
                             ["execute_sql", "correct_sql", "respond_failure"])
     g.add_conditional_edges("correct_sql", n.route_generated, ["validate_sql", "respond_failure"])
     g.add_conditional_edges("execute_sql", partial(n.route_execution, max_attempts=max_attempts),
-                            ["format_answer", "correct_sql", "respond_failure"])
+                            ["review_result", "correct_sql", "respond_failure"])
+    g.add_conditional_edges("review_result", n.route_review, ["format_answer", "correct_sql"])
     g.add_edge("format_answer", "log_turn")
     g.add_conditional_edges("collect_params", n.route_params,
                             ["clarify", "execute_procedure", "respond_not_documented", "respond_failure"])
@@ -127,7 +141,7 @@ def build_graph(deps: Deps) -> StateGraph:
 @dataclass
 class TurnOutcome:
     request_id: str
-    status: str  # answered | not_documented | failed | unavailable | exported | summarized | needs_input
+    status: str  # answered | not_documented | failed | unavailable | exported | summarized | needs_input | cancelled
     answer: str | None
     question: dict[str, Any] | None = None  # the pending clarification / parameter question
     trace: dict[str, Any] | None = None
@@ -155,40 +169,57 @@ class Workflow:
 
     def run_turn(self, session_id: str, user_id: str, question: str, request_id: str | None = None,
                  on_step: Callable[[str], None] | None = None, *, forced_intent: str | None = None,
-                 export_formats: list[str] | None = None, export_request_ids: list[str] | None = None) -> TurnOutcome:
+                 export_formats: list[str] | None = None, export_request_ids: list[str] | None = None,
+                 should_stop: Callable[[], bool] | None = None) -> TurnOutcome:
         # The forced fields are always written (None by default) so a value never leaks into the next turn.
         payload: dict[str, Any] = {"question": question, "forced_intent": forced_intent,
                                    "forced_formats": export_formats, "export_request_ids": export_request_ids}
         if request_id:
             payload["request_id"] = request_id
-        return self._run(payload, session_id, user_id, on_step)
+        return self._run(payload, session_id, user_id, on_step, should_stop)
 
     def resume(self, session_id: str, user_id: str, answer: str,
-               on_step: Callable[[str], None] | None = None) -> TurnOutcome:
-        return self._run(Command(resume={"answer": answer}), session_id, user_id, on_step)
+               on_step: Callable[[str], None] | None = None,
+               should_stop: Callable[[], bool] | None = None) -> TurnOutcome:
+        return self._run(Command(resume={"answer": answer}), session_id, user_id, on_step, should_stop)
 
     def window_tokens(self, state: dict[str, Any]) -> int:
         """What the next turn will carry: the running summary and the messages kept now, this turn included.
         (The state's ``context_tokens`` is measured at the start of a turn, for the compaction decision.)"""
         return history_tokens(self.deps.counter, state.get("running_summary"), state.get("messages", []))
 
-    def _run(self, payload: Any, session_id: str, user_id: str, on_step: Callable[[str], None] | None) -> TurnOutcome:
-        """``on_step(node)`` is called after each node (progress for the streaming API)."""
+    def _run(self, payload: Any, session_id: str, user_id: str, on_step: Callable[[str], None] | None,
+             should_stop: Callable[[], bool] | None = None) -> TurnOutcome:
+        """``on_step(node)`` is called after each node (progress for the streaming API).
+
+        ``should_stop()`` is checked after each node; when it says yes the turn ends there and is discarded
+        (see ``_discard``), so a stopped question never reaches the history the next turn reads.
+        """
+        stopped = answered = False
         rid = payload.get("request_id") if isinstance(payload, dict) else None
         extensive = bool(self.deps.settings.EXTENSIVE_LOGGING)
         flow_logging.begin_turn(request_id=rid, enabled=extensive)
         config = self.config(session_id, user_id)
         snap = None
         state: dict[str, Any] = {}
+        if should_stop is not None:
+            self.nodes.stop_checks[session_id] = should_stop  # long nodes (the agent) check it between steps
         try:
             for chunk in self.graph.stream(payload, config, stream_mode="updates"):
                 if on_step is not None:
                     for node in chunk:
                         if node != "__interrupt__":
                             on_step(node)
+                # Once a step has produced the outcome, only saving is left: finish rather than leave a
+                # stored result or file behind for a turn that is not in the history.
+                answered = answered or any(isinstance(u, dict) and u.get("status") for u in chunk.values())
+                if should_stop is not None and not answered and should_stop():
+                    stopped = True
+                    break
             snap = self.graph.get_state(config)
             state = snap.values
         finally:
+            self.nodes.stop_checks.pop(session_id, None)
             chain = flow_logging.end_turn()
             if extensive and chain:
                 flow_logging.log.info(
@@ -197,6 +228,12 @@ class Workflow:
                     flow_logging.format_chain(chain),
                 )
         assert snap is not None
+        if stopped and snap.next:  # a stop after the last step changes nothing: the answer is complete
+            rid = state.get("request_id") or rid
+            self._discard(config, state, rid)
+            return TurnOutcome(request_id=rid, status="cancelled", answer=None,
+                               context_tokens=self.window_tokens(self.graph.get_state(config).values),
+                               calls=list(self.nodes.turn_calls(rid)) if rid else [])
         if snap.interrupts:
             from nl2sql_api.graph.answer_payload import clarification_block, make_payload, payload_status_for
             q = snap.interrupts[0].value or {}
@@ -215,6 +252,13 @@ class Workflow:
                            answer=state.get("answer"), trace=state.get("grounding_trace"), files=files,
                            payload=state.get("answer_payload"), context_tokens=self.window_tokens(state),
                            calls=calls)
+
+
+    def _discard(self, config: dict[str, Any], state: dict[str, Any], rid: str | None) -> None:
+        """Drop a stopped turn: remove its messages and close the run, so the session's next question
+        starts clean and later answers never see the half-answered one."""
+        remove = [RemoveMessage(id=m.id) for m in state.get("messages", []) if rid and request_id_of(m) == rid]
+        self.graph.update_state(config, {"messages": remove}, as_node="log_turn")
 
 
 def workflow_from_settings(settings: Settings, *, llm=None, mcp=None, summaries=None) -> Workflow:

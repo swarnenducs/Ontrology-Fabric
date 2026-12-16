@@ -42,6 +42,7 @@ from nl2sql_api.rest.schemas import (
     SessionCreateIn,
     SessionDetail,
     SessionOut,
+    StopOut,
     SessionPage,
     SummaryOut,
     TurnOut,
@@ -62,7 +63,9 @@ STEP_LABELS = {
     "intent_router": "Understanding the request",
     "ground_question": "Finding the documented data", "clarify": "Waiting for your answer",
     "plan_strategy": "Planning the query", "generate_sql": "Writing the query", "validate_sql": "Checking the query",
-    "correct_sql": "Correcting the query", "execute_sql": "Running the query", "format_answer": "Writing the answer",
+    "correct_sql": "Correcting the query", "execute_sql": "Running the query",
+    "review_result": "Checking the result answers the question",
+    "analyst_agent": "Analysing the data (writing, running and checking queries)", "format_answer": "Writing the answer",
     "collect_params": "Collecting parameters", "execute_procedure": "Running the documented procedure",
     "describe_object": "Looking up the definition", "respond_not_documented": "Checking the documentation",
     "respond_failure": "Preparing the reply", "plan_document": "Planning the report",
@@ -70,7 +73,8 @@ STEP_LABELS = {
     "summarize_session": "Summarising the session", "save_summary": "Saving the summary", "log_turn": "Saving",
     "resolve_target_turn": "Finding the earlier answer", "explain_turn": "Explaining the earlier answer",
     "result_followup": "Using the earlier result", "rewrite_standalone": "Rewriting as a new question",
-    "help_answer": "Listing what I can do",
+    "help_answer": "Listing what I can do", "draft_email": "Drafting the email",
+    "full_results": "Preparing the Excel file",
 }
 SSE_RESPONSES: dict[int | str, dict[str, Any]] = {200: {
     "description": "Server-Sent Events: progress*, then answer | clarification | not_documented | error, then done",
@@ -123,6 +127,9 @@ def _log_fields(o: TurnOutcome) -> tuple[list[RequestApiLogEntry], dict[str, Any
 
 
 def outcome_events(o: TurnOutcome) -> Iterator[str]:
+    if o.status == "cancelled":  # stopped by the user: nothing to show, the question was discarded
+        yield sse("done", DoneEvent(request_id=o.request_id, status=o.status, context_tokens=o.context_tokens))
+        return
     payload = _payload(o)
     calls = _calls(o)
     api, log_doc = _log_fields(o)
@@ -147,35 +154,51 @@ def outcome_events(o: TurnOutcome) -> Iterator[str]:
     yield sse("done", DoneEvent(request_id=o.request_id, status=o.status, context_tokens=o.context_tokens))
 
 
-def stream_turn(run: Callable[[Callable[[str], None]], TurnOutcome], release: Callable[[], None],
-                request_id: str | None) -> StreamingResponse:
-    """Run the turn in a worker thread and stream its progress. The session lease is released by the worker
-    when the turn ends, also when the client disconnects mid-stream (the turn still completes and is logged)."""
+def stream_turn(run: Callable[[Callable[[str], None], Callable[[], bool]], TurnOutcome],
+                release: Callable[[], None], request_id: str | None, chat: Any = None,
+                session_id: str | None = None) -> StreamingResponse:
+    """Run the turn in a worker thread and stream its progress.
+
+    The turn is registered with the chat service, so ``POST /sessions/{id}/stop`` can end it at the next
+    step; a client that disconnects mid-stream stops it the same way. The worker releases the session lease
+    when the turn ends, before the stop call returns, so the next question is accepted at once.
+    """
     events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+    turn = chat.begin_turn(session_id) if chat is not None and session_id else None
+    should_stop = turn.stop.is_set if turn is not None else (lambda: False)
 
     def worker() -> None:
         try:
-            events.put(("outcome", run(lambda node: events.put(("progress", node)))))
+            events.put(("outcome", run(lambda node: events.put(("progress", node)), should_stop)))
         except Exception:  # noqa: BLE001 - logged here; the client gets a generic error event
             log.exception("turn failed")
             events.put(("crash", None))
         finally:
             release()
+            if turn is not None:
+                chat.end_turn(session_id, turn)
             events.put(None)
 
     threading.Thread(target=worker, name="turn", daemon=True).start()
 
     def body() -> Iterator[str]:
-        while (item := events.get()) is not None:
-            kind, value = item
-            if kind == "progress":
-                yield sse("progress", ProgressEvent(step=value, label=STEP_LABELS.get(value, value.replace("_", " "))))
-            elif kind == "outcome":
-                yield from outcome_events(value)
-            else:
-                yield sse("error", ErrorEvent(code="internal_error", message="Something went wrong on our side.",
-                                              request_id=request_id))
-                yield sse("done", DoneEvent(request_id=request_id, status="failed"))
+        finished = False
+        try:
+            while (item := events.get()) is not None:
+                kind, value = item
+                if kind == "progress":
+                    yield sse("progress", ProgressEvent(step=value,
+                                                        label=STEP_LABELS.get(value, value.replace("_", " "))))
+                elif kind == "outcome":
+                    yield from outcome_events(value)
+                else:
+                    yield sse("error", ErrorEvent(code="internal_error", message="Something went wrong on our side.",
+                                                  request_id=request_id))
+                    yield sse("done", DoneEvent(request_id=request_id, status="failed"))
+            finished = True
+        finally:
+            if not finished and turn is not None:  # the client went away: stop the turn too
+                turn.stop.set()
 
     return StreamingResponse(body(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -237,9 +260,10 @@ def send_message(session_id: str, body: MessageIn, request: Request, user: Princ
         raise rate_limited(retry)
     token = svc.chat.acquire(user.user_id, session_id)  # 409 when another turn is running
     return stream_turn(
-        lambda on_step: svc.workflow.run_turn(session_id, user.user_id, body.text, request_id=body.request_id,
-                                              on_step=on_step),
-        lambda: svc.chat.release(session_id, token), body.request_id)
+        lambda on_step, should_stop: svc.workflow.run_turn(
+            session_id, user.user_id, body.text, request_id=body.request_id, on_step=on_step,
+            should_stop=should_stop),
+        lambda: svc.chat.release(session_id, token), body.request_id, svc.chat, session_id)
 
 
 @router.post("/sessions/{session_id}/resume", responses=SSE_RESPONSES, response_class=StreamingResponse)
@@ -253,8 +277,17 @@ def resume(session_id: str, body: ResumeIn, user: Principal = Depends(current_us
     except BaseException:
         svc.chat.release(session_id, token)
         raise
-    return stream_turn(lambda on_step: svc.workflow.resume(session_id, user.user_id, body.answer, on_step=on_step),
-                       lambda: svc.chat.release(session_id, token), pending.get("request_id"))
+    return stream_turn(
+        lambda on_step, should_stop: svc.workflow.resume(session_id, user.user_id, body.answer, on_step=on_step,
+                                                         should_stop=should_stop),
+        lambda: svc.chat.release(session_id, token), pending.get("request_id"), svc.chat, session_id)
+
+
+@router.post("/sessions/{session_id}/stop", response_model=StopOut)
+def stop_turn(session_id: str, user: Principal = Depends(current_user), svc: Services = Depends(services)) -> StopOut:
+    """Stop the session's running answer. Returns once it has stopped and the session accepts a new message;
+    the stopped question is discarded. ``stopped`` is false when nothing was running."""
+    return StopOut(stopped=svc.chat.stop(user.user_id, session_id))
 
 
 @router.get("/sessions/{session_id}/turns/{request_id}", response_model=TurnOut)

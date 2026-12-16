@@ -119,7 +119,9 @@ def workflow(mcp_url: str, tmp_path: Path):
 def test_question_to_answer_and_pdf_over_mcp(workflow: Workflow, tmp_path: Path) -> None:
     out = workflow.run_turn("sys-1", "user-1", Q1)
     assert out.status == "answered", out.answer
-    assert out.answer == "19 products are priced on agreement 0000012345."
+    # business words first; 19 rows > the 10-row chat preview, so the answer ends with the Excel offer
+    assert out.answer.startswith("19 products are priced on agreement 0000012345.")
+    assert out.answer.endswith("Would you like all 19 rows in Excel?")
     assert out.trace["objects"] == ["dbo.fact_agreement_item"] and out.trace["data_mode"] == "local_mirror"
     assert out.trace["as_of"] and "TOP 500" in out.trace["sql"]  # the server capped the rows
 

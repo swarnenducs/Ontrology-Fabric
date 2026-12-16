@@ -152,6 +152,10 @@ class SummaryOut(_Out):
 
 
 # ------------------------------------------------------------------------------------ turns
+class StopOut(_Out):
+    stopped: bool  # false when no answer was running on this session
+
+
 class MessageIn(_In):
     text: str = Field(min_length=1, max_length=4000)
     request_id: str | None = Field(None, pattern=_ID)

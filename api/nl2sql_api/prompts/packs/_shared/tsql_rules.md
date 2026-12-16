@@ -15,3 +15,11 @@ T-SQL rules (the query is validated before it runs; violations are rejected):
    ORDER BY the documented period columns DESC) in a CTE and keep rn = 1.
 9. Guard divisions with NULLIF(denominator, 0).
 10. Aggregates go in HAVING, never in WHERE.
+11. Shape the result to the question's grain. "Which" or "what" values exist (types, classes, regions,
+   statuses) means one row per distinct value: use SELECT DISTINCT or GROUP BY, never one row per record.
+12. "How many per" or "for each" a group means GROUP BY that group with a count. Count the entity asked
+   about with COUNT(DISTINCT its key) when a join can repeat it.
+13. Do not add TOP on your own. Use TOP only when the question asks for a top-N, first-N or sample list;
+   the system cap already protects the endpoint.
+14. Never add up unit prices or rates across different products; sum only additive amounts such as sales,
+   quantities or rebate dollars.

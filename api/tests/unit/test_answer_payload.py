@@ -62,14 +62,17 @@ def test_list_shape_and_cap() -> None:
 
 def test_large_table_preview_and_urls() -> None:
     cols = [f"c{i}" for i in range(3)]
-    rows = [[i, i + 1, i + 2] for i in range(30)]
-    blocks = blocks_from_result(columns=cols, rows=rows, row_count=30, truncated=False,
+    rows = [[i, i + 1, i + 2] for i in range(80)]
+    blocks = blocks_from_result(columns=cols, rows=rows, row_count=80, truncated=False,
                                 session_id="sess1", request_id="req1")
     table = next(b for b in blocks if b["type"] == "table")
-    assert table["row_count_shown"] == 20 and table["total_rows"] == 30
+    # a short preview sits under the answer; the rest is offered as an Excel file
+    assert table["row_count_shown"] == 10 and table["total_rows"] == 80
     assert table["download_urls"]["csv"].endswith("/download?format=csv")
     assert table["next_page_url"] and "page=2" in table["next_page_url"]
-    assert any(b.get("code") == "TRUNCATED" for b in blocks if b["type"] == "notice")
+    (offer,) = [b for b in blocks if b["type"] == "notice" and b.get("code") == "MORE_ROWS"]
+    assert offer["message"] == ("This result has 80 rows and the chat shows the first 10. "
+                                "Would you like all 80 rows in Excel?")
 
 
 def test_script_injection_survives_as_text_in_plain() -> None:
@@ -100,3 +103,11 @@ def test_csv_and_xlsx_roundtrip() -> None:
         assert "xl/worksheets/sheet1.xml" in zf.namelist()
         sheet = zf.read("xl/worksheets/sheet1.xml").decode()
         assert "0000012345" in sheet
+
+
+def test_email_keeps_bullet_lines_together() -> None:
+    from nl2sql_api.graph.nodes import email_text
+
+    text = email_text({"greeting": "Hi team,", "body": ["Prices are below.", "- Lowest: 4.82", "- Highest: 445.61",
+                                                        "Let me know."], "closing": "Thanks.", "subject": "s"})
+    assert "Prices are below.\n\n- Lowest: 4.82\n- Highest: 445.61\n\nLet me know." in text

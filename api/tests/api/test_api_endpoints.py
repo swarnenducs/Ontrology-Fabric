@@ -3,6 +3,8 @@ service tests (CM-02 404s, CM-30 409, Resume, session end, summary retry)."""
 from __future__ import annotations
 
 import threading
+import time
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -490,6 +492,7 @@ def test_api10_openapi_lists_every_planned_route() -> None:
         ("GET", "/v1/me"), ("POST", "/v1/sessions"), ("GET", "/v1/sessions"), ("GET", "/v1/sessions/{session_id}"),
         ("GET", "/v1/sessions/{session_id}/messages"),
         ("GET", "/v1/sessions/{session_id}/turns/{request_id}"),
+        ("POST", "/v1/sessions/{session_id}/stop"),
         ("GET", "/v1/sessions/{session_id}/results/{request_id}"),
         ("GET", "/v1/sessions/{session_id}/results/{request_id}/download"),
         ("POST", "/v1/sessions/{session_id}/messages"),
@@ -506,3 +509,48 @@ def test_api10_openapi_lists_every_planned_route() -> None:
     assert paths == planned
     events = current_spec()["x-sse-events"]  # the streamed events' schemas, for the UI's contract tests
     assert set(events) == {"progress", "clarification", "answer", "not_documented", "error", "done"}
+
+
+# ---------------------------------------------------------------------- stop
+def test_stop_ends_a_running_answer_and_frees_the_session(api: ApiKit) -> None:
+    sid = api.new_session()
+    gate, go_on = threading.Event(), threading.Event()
+    default = api.kit.llm.default
+
+    def slow(name, payload):
+        if name == "GROUNDING_PROMPT":  # the turn is mid-way: hold it here
+            gate.set()
+            go_on.wait(10)
+        return default(name, payload)
+
+    api.kit.llm.default = slow
+    results: dict[str, Any] = {}
+    sender = threading.Thread(target=lambda: results.setdefault("send", api.client.post(
+        f"/v1/sessions/{sid}/messages", json={"text": "a question the user stops"}, headers=api.user())))
+    sender.start()
+    assert gate.wait(10)
+    stopper = threading.Thread(target=lambda: results.setdefault("stop", api.client.post(
+        f"/v1/sessions/{sid}/stop", headers=api.user())))
+    stopper.start()
+    while not api.kit.services.chat._running[sid].stop.is_set():  # the stop request has arrived
+        time.sleep(0.01)
+    go_on.set()  # the step under way finishes; the turn ends at the boundary
+    sender.join(10)
+    stopper.join(10)
+    api.kit.llm.default = default
+
+    assert results["stop"].status_code == 200 and results["stop"].json() == {"stopped": True}
+    events = parse_sse(results["send"].text)
+    assert events[-1][0] == "done" and events[-1][1]["status"] == "cancelled"
+    assert not [e for e, _ in events if e in ("answer", "error")]
+    # The session is free at once, and the stopped question is not in the history.
+    assert api.ask(sid, Q1)["status"] == "answered"
+    texts = [m["text"] for m in api.client.get(f"/v1/sessions/{sid}/messages", headers=api.user()).json()["messages"]]
+    assert "a question the user stops" not in texts and Q1 in texts
+
+
+def test_stop_with_nothing_running(api: ApiKit) -> None:
+    sid = api.new_session()
+    r = api.client.post(f"/v1/sessions/{sid}/stop", headers=api.user())
+    assert r.status_code == 200 and r.json() == {"stopped": False}
+    assert_error(api.client.post(f"/v1/sessions/{sid}/stop", headers=api.user("user_b")), 404, "not_found")

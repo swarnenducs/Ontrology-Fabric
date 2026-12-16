@@ -190,7 +190,7 @@ class HistoryService:
 
     def add_feedback(self, user_id: str, session_id: str, request_id: str, rating: int,
                      comment: str | None = None) -> AnswerFeedback:
-        """A 👍/👎 on one answer of the session; rating again replaces the earlier one. An unknown
+        """A thumbs up / down on one answer of the session; rating again replaces the earlier one. An unknown
         ``request_id`` (or one of another session) is ``SessionNotFound`` (API-07)."""
         with self.sessions.begin() as db:
             self.owned(db, user_id, session_id)

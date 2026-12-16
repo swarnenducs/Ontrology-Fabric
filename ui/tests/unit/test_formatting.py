@@ -75,9 +75,11 @@ def test_request_log_json_and_with_request_id() -> None:
         {"endpoint": "llm/INTENT_ROUTER_PROMPT", "logs": {"seq": 1, "duration_ms": 10, "status": "ok"}}]}
     text = fmt.request_log_json(doc)
     assert '"request_id": "abcd1234deadbeef"' in text and "llm/INTENT_ROUTER_PROMPT" in text
-    msg = fmt.with_request_id({"role": "user", "content": "Hello"}, "abcd1234deadbeef")
-    assert msg["metadata"]["title"].startswith("You · req abcd1234")
-    assert "`req abcd1234deadbeef`" in msg["content"]
+    user = {"role": "user", "content": "Hello"}
+    assert fmt.with_request_id(user, "abcd1234deadbeef") == user  # user bubbles stay clean
+    msg = fmt.with_request_id({"role": "assistant", "content": "Done."}, "abcd1234deadbeef")
+    assert msg["content"].startswith("Done.") and "title" not in msg.get("metadata", {})
+    assert "<span class='req-tag' title='abcd1234deadbeef'>req abcd1234</span>" in msg["content"]
     assert fmt.request_choices({"1": "rid1", "2": "rid1", "3": "rid2"})[0][1] == "rid2"
 
 
@@ -129,7 +131,7 @@ def test_history_groups_and_labels() -> None:
               "summary_label": "provisional"}]
     choices = fmt.history_choices(items, NOW)
     assert choices[0] == ("Today · Revenue by agreement ✓", "a")
-    assert choices[1][0].startswith("This week · xxx") and choices[1][0].endswith("… ⏳")
+    assert choices[1][0].startswith("This week · xxx") and choices[1][0].endswith("… ○")
     assert choices[2] == ("Older · Untitled session ◐", "c")
 
 
@@ -153,3 +155,11 @@ def test_context_meter() -> None:
     assert fmt.context_meter(None) == "Context: no session yet"
     text = fmt.context_meter({"context_tokens": 4000, "budget_tokens": 16000, "compaction_count": 2})
     assert "25%" in text and "4,000 / 16,000 tokens" in text and "2 compaction(s)" in text
+
+
+def test_quick_replies_only_for_the_excel_offer() -> None:
+    offer = {"blocks": [{"type": "table", "total_rows": 250},
+                        {"type": "notice", "code": "MORE_ROWS", "message": "… Would you like all 250 rows in Excel?"}]}
+    assert fmt.quick_replies(offer) == [{"label": "Yes, all 250 rows in Excel", "text": "yes"}]
+    assert fmt.quick_replies({"blocks": [{"type": "table", "total_rows": 3}]}) == []
+    assert fmt.quick_replies(None) == []

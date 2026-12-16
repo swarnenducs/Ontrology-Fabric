@@ -16,7 +16,7 @@ from nl2sql_api.db import context_engine as ce
 from nl2sql_api.db.session_models import ChatSessionLog, ExportFile, OntologyBacklog, SessionSummary
 from nl2sql_api.graph.mcp_gateway import McpError
 from nl2sql_api.graph.workflow import Workflow
-from tests.support.fake_mcp import describe_ok, invalid, procedure, query_status, resolve_ok
+from tests.support.fake_mcp import ROWS, describe_ok, invalid, procedure, query_ok, query_status, resolve_ok
 from tests.support.stub_llm import Fail
 from tests.support.workflow_kit import NEEDS_CLARIFICATION, Q1, SESSION, USER, Kit, make_kit
 
@@ -63,7 +63,7 @@ def run(kit: Kit, question: str, *replies: str) -> tuple[Any, list[str]]:
 def test_data_query_happy_path(kit: Kit) -> None:
     state, path = run(kit, Q1)
     assert path == ["__start__", "manage_context", "build_turn_context", "intent_router", "ground_question",
-                    "plan_strategy", "generate_sql", "validate_sql", "execute_sql", "format_answer", "log_turn",
+                    "plan_strategy", "generate_sql", "validate_sql", "execute_sql", "review_result", "format_answer", "log_turn",
                     "__end__"]
     assert state["status"] == "answered" and state["answer"] == "3 products are priced."
     trace = state["grounding_trace"]
@@ -143,6 +143,56 @@ def test_attempts_are_shared_between_validation_and_db_errors(kit: Kit) -> None:
     assert "3 attempts" in state["answer"]
 
 
+# ---------------------------------------------------------------------- result review
+NO = {"answers_question": False, "problem": "The result lists one row per membership, not each class once.",
+      "fix_hint": "Select the distinct class codes."}
+REPEATS = [["C2"], ["C4"], ["C4"], ["C1"], ["C2"], ["C4"]]  # one column, 3 values over 6 rows
+
+
+def test_reviewer_no_sends_the_query_back_once_with_the_reason(kit: Kit) -> None:
+    kit.llm.script("RESULT_REVIEW_PROMPT", NO, {"answers_question": True})
+    state, path = run(kit, Q1)
+    i = path.index("review_result")
+    assert path[i + 1] == "correct_sql" and path.count("execute_sql") == 2 and state["status"] == "answered"
+    (call,) = kit.llm.calls_for("SQL_CORRECTION_PROMPT")
+    assert call.payload["result_problem"] == f"{NO['problem']} {NO['fix_hint']}" and call.payload["db_error"] is None
+    assert "Check this answer" not in str(state["answer_payload"]) and state["review"]["answers_question"]
+
+
+def test_reviewer_no_twice_answers_with_a_caution_never_silently(kit: Kit) -> None:
+    kit.llm.script("RESULT_REVIEW_PROMPT", NO, NO)
+    state, path = run(kit, Q1)
+    assert path.count("correct_sql") == 1 and path[-3:] == ["format_answer", "log_turn", "__end__"]
+    notice = [b for b in state["answer_payload"]["blocks"] if b.get("code") == "REVIEW_CAUTION"]
+    assert notice and notice[0]["level"] == "warning" and NO["problem"] in notice[0]["message"]
+    assert "This may not fully answer your question" in state["answer"]
+    assert NO["problem"] in " ".join(state["grounding_trace"]["caveats"])
+    assert state["answer_payload"]["blocks"][0]["type"] == "text"  # the business explanation still leads
+
+
+def test_code_check_catches_repeated_values_without_a_model_call(kit: Kit) -> None:
+    one_col = query_ok(REPEATS, columns=["MEM_CLASS_OF_TRADE"])
+    kit.mcp.script("execute_readonly_sql", one_col, one_col)
+    state, path = run(kit, "what are the class of trades available now")
+    assert kit.llm.calls_for("RESULT_REVIEW_PROMPT") == []  # the cheap check found it first
+    assert "repeats the same 3 values" in kit.llm.calls_for("SQL_CORRECTION_PROMPT")[0].payload["result_problem"]
+    assert state["review"]["caution"] and state["review"]["source"] == "checks"
+
+
+def test_reviewer_outage_lets_the_answer_through(kit: Kit) -> None:
+    kit.llm.script("RESULT_REVIEW_PROMPT", *[Fail.TIMEOUT] * 5)
+    state, path = run(kit, Q1)
+    assert state["status"] == "answered" and "correct_sql" not in path
+    assert "REVIEW_CAUTION" not in str(state["answer_payload"])
+
+
+def test_review_can_be_switched_off(kit: Kit, local_settings) -> None:
+    off = make_kit(local_settings.model_copy(update={"ANSWER_REVIEW_ENABLED": False}))
+    off.llm.script("RESULT_REVIEW_PROMPT", NO, NO)
+    state, path = run(off, Q1)
+    assert off.llm.calls_for("RESULT_REVIEW_PROMPT") == [] and "correct_sql" not in path
+
+
 def test_db_errors_exhaust_the_attempts(kit: Kit) -> None:
     kit.mcp.script("execute_readonly_sql", *[query_status("error", "boom")] * 3)
     state, path = run(kit, Q1)
@@ -184,7 +234,8 @@ def test_unreachable_mcp_server_ends_the_turn_cleanly(kit: Kit, tool: str) -> No
 def test_answer_synthesis_failure_still_answers_from_the_data(kit: Kit) -> None:
     kit.llm.fail_next("ANSWER_SYNTHESIS_PROMPT", Fail.MALFORMED_JSON)
     state, _ = run(kit, Q1)
-    assert state["status"] == "answered" and "3 row(s)" in state["answer"]
+    assert state["status"] == "answered" and state["answer"].startswith("I found 3 matching rows")
+    assert state["answer_payload"]["blocks"][0]["type"] == "text"  # plain words come before the table
 
 
 # ---------------------------------------------------------------------- procedures
@@ -228,7 +279,7 @@ def test_procedure_without_documented_signature_is_never_called(kit: Kit) -> Non
 
 
 def test_ontology_gap_show_includes_details_block(local_settings) -> None:
-    show_kit = make_kit(local_settings.model_copy(update={"ONTOLOGY_GAP_SHOW": True}))
+    show_kit = make_kit(local_settings.model_copy(update={"IPP_ONTO_GAP_SHOW": True}))
     try:
         ctx = {**resolve_ok()["context"]}
         ctx["procedures"] = [{**ctx["procedures"][0], "executable": False, "parameters": [],
@@ -311,6 +362,24 @@ def test_export_both_formats(kit: Kit) -> None:
     assert {f["format"] for f in state["files"]} == {"pptx", "pdf"} and state["answer"].count("is ready") == 2
 
 
+def test_export_pdf_makes_only_a_pdf_even_when_the_model_says_powerpoint(kit: Kit) -> None:
+    """Real miss: "export pdf" came back as export_ppt and both files were made."""
+    run(kit, Q1)
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "export_ppt", "export_formats": ["pptx", "pdf"],
+                                            "confidence": 0.9})
+    state, path = run(kit, "export pdf")
+    assert [f["format"] for f in state["files"]] == ["pdf"] and "call_ppt_mcp" not in path
+    assert kit.llm.calls_for("INTENT_ROUTER_PROMPT")[-1].payload["question"] != "export pdf"  # no model call
+
+
+def test_model_export_guess_on_a_data_question_is_answered_as_data(kit: Kit) -> None:
+    """Real miss: an agreement price question was routed to a PowerPoint export."""
+    run(kit, Q1)
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "export_ppt", "export_formats": ["pptx"], "confidence": 0.9})
+    state, path = run(kit, Q1)
+    assert "plan_document" not in path and state["status"] == "answered"
+
+
 def test_export_ppt_only(kit: Kit) -> None:
     run(kit, Q1)
     out = kit.ask("Export to PPT")
@@ -391,8 +460,8 @@ def test_explain_the_data_skips_intervening_not_documented(kit: Kit) -> None:
     assert "explain_turn" in path and "ground_question" not in path
     assert state["status"] == "answered"
     assert "not documented" not in state["answer"].lower()
-    assert "agreement" in state["answer"].lower() or "Explaining" in state["answer"]
-    assert "Row count" in state["answer"] or "Objects used" in state["answer"]
+    assert "agreement" in state["answer"].lower()
+    assert "**Key points**" in state["answer"]  # business explanation, not a technical record dump
     assert len(kit.mcp.calls_to("resolve_ontology")) == before_resolve
     assert (state.get("answer_payload") or {}).get("as_of") or (state.get("grounding_trace") or {}).get("result_ref")
 
@@ -411,8 +480,26 @@ def test_result_followup_row_count_from_stored_result(kit: Kit) -> None:
     before_sql = len(kit.mcp.calls_to("execute_readonly_sql"))
     state, path = run(kit, "how many rows in that table?")
     assert "result_followup" in path and state["status"] == "answered"
-    assert "row" in state["answer"].lower()
+    assert state["answer"] == "Your previous answer has **3** rows."
     assert len(kit.mcp.calls_to("execute_readonly_sql")) == before_sql
+
+
+def test_breakdown_after_an_answer_runs_a_new_query(kit: Kit) -> None:
+    """Observed: 'each class of trades having how many products listed insied it' after a 5-row answer replied
+    'From your previous result: 5 row(s) stored.' It asks for a grouped count, so it needs a new query."""
+    run(kit, Q1)
+    before_sql = len(kit.mcp.calls_to("execute_readonly_sql"))
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "result_followup", "target_ref": "T-1", "confidence": 0.95})
+    state, path = run(kit, "each class of trades having how many products listed insied it like C1 have 100 products")
+    assert "ground_question" in path and len(kit.mcp.calls_to("execute_readonly_sql")) > before_sql
+    assert "previous result" not in (state.get("answer") or "").lower()
+
+
+def test_unrecognised_table_question_is_answered_fresh(kit: Kit) -> None:
+    run(kit, Q1)
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "result_followup", "target_ref": "T-1", "confidence": 0.95})
+    _, path = run(kit, "what about the products in that table")
+    assert "result_followup" in path and "ground_question" in path
 
 
 def test_result_followup_escalates_when_new_metric_missing_from_columns(kit: Kit) -> None:
@@ -440,8 +527,9 @@ def test_result_followup_top_n_returns_n_rows(kit: Kit) -> None:
     assert "AGREEMENT_PROD_NUM" in state["answer"] or "PROD" in state["answer"].upper()
 
 
-def test_result_followup_order_most_logs_gap_when_not_extractable(kit: Kit) -> None:
-    """Prior customer list has no order metric → explain extract failure + OntologyBacklog."""
+def test_rank_ask_with_nothing_to_rank_by_runs_a_new_query(kit: Kit) -> None:
+    """Real miss: "top 5 agreements having more business impact" over a list of agreement names stopped
+    with "Cannot extract from the previous result"; the earlier table cannot answer it, so ask the data."""
     import json
 
     run(kit, Q1)
@@ -454,15 +542,19 @@ def test_result_followup_order_most_logs_gap_when_not_extractable(kit: Kit) -> N
     path.write_text(json.dumps(data), encoding="utf-8")
     before_backlog = kit.count(OntologyBacklog)
     state, node_path = run(kit, "which customer order most")
-    assert "result_followup" in node_path and "respond_not_documented" in node_path
-    assert state["status"] == "not_documented"
-    assert "Cannot extract" in state["answer"]
-    assert "Ontology gap" in state["answer"]
-    assert kit.count(OntologyBacklog) == before_backlog + 2
-    # Default ONTOLOGY_GAP_SHOW=true → notice + Ontology gap details text block.
-    blocks = (state.get("answer_payload") or {}).get("blocks") or []
-    assert any(b.get("type") == "notice" for b in blocks)
-    assert any(b.get("type") == "text" and "Ontology gap details" in (b.get("markdown") or "") for b in blocks)
+    i = node_path.index("result_followup")
+    assert node_path[i + 1] == "ground_question" and "execute_sql" in node_path
+    assert state["status"] == "answered" and "Cannot extract" not in (state["answer"] or "")
+    assert kit.count(OntologyBacklog) == before_backlog  # not a documentation gap: nothing logged
+
+
+def test_follow_up_on_an_expired_table_runs_a_new_query(kit: Kit) -> None:
+    run(kit, Q1)
+    (log,) = kit.rows(ChatSessionLog)
+    (kit.settings.resolve(kit.settings.RESULTS_DIR) / SESSION / f"{log.request_id}.json").unlink()
+    state, node_path = run(kit, "show me the top 3 by price from that result")
+    assert node_path[node_path.index("result_followup") + 1] == "ground_question"
+    assert state["status"] == "answered" and "no longer available" not in (state["answer"] or "")
 
 
 def test_refine_previous_rewrites_into_data_path(kit: Kit) -> None:
@@ -494,6 +586,140 @@ def test_result_followup_truncated_aggregate_requeries(kit: Kit) -> None:
     assert state["status"] == "answered"
 
 
+# ---------------------------------------------------------------------- business follow-ups (pricing analyst voice)
+TECHNICAL = ("dbo.", "fact_agreement_item", "AGREEMENT_DERIVED_EA_AMOUNT", "CONDITION_TYPE", "SELECT ")
+
+
+def test_explain_is_business_language_without_technical_terms(kit: Kit) -> None:
+    run(kit, Q1)
+    state, path = run(kit, "give me the key points in simple terms")
+    assert "explain_turn" in path and "ground_question" not in path
+    text = state["answer"]
+    assert "**Key points**" in text and "**How I worked it out**" in text
+    assert not [t for t in TECHNICAL if t in text], text
+    assert "under **Details**" in text  # technical detail is one click away, not in the explanation
+    (call,) = kit.llm.calls_for("EXPLAIN_TURN_PROMPT")
+    assert call.payload["facts"] and call.payload["rows_preview"]  # the model words facts from the record
+
+
+def test_explain_shows_sql_only_when_asked(kit: Kit) -> None:
+    run(kit, Q1)
+    state, _ = run(kit, "show me the sql")
+    assert "**Technical details**" in state["answer"] and "```sql" in state["answer"]
+
+
+def test_explain_rejects_invented_numbers_and_falls_back(kit: Kit) -> None:
+    run(kit, Q1)
+    invented = {"headline": "Prices rose 47.3% last year.", "key_points": ["Average price is 999.99."],
+                "how_it_was_worked_out": [], "keep_in_mind": [], "next_questions": []}
+    kit.llm.script("EXPLAIN_TURN_PROMPT", invented, invented)  # first try and the retry both invent numbers
+    state, _ = run(kit, "give me the key points")
+    assert "47.3" not in state["answer"] and "999.99" not in state["answer"]
+    assert "**Key points**" in state["answer"] and len(kit.llm.calls_for("EXPLAIN_TURN_PROMPT")) == 2
+
+
+def test_draft_email_over_the_previous_answer(kit: Kit) -> None:
+    run(kit, Q1)
+    before_backlog = kit.count(OntologyBacklog)
+    before_sql = len(kit.mcp.calls_to("execute_readonly_sql"))
+    state, path = run(kit, "draft an email to the sales team about this")
+    assert path[-4:] == ["resolve_target_turn", "draft_email", "log_turn", "__end__"]
+    blocks = state["answer_payload"]["blocks"]
+    email = next(b for b in blocks if b["type"] == "email")
+    assert email["subject"] and email["body_text"].startswith("Hi team,")
+    assert email["body_text"].rstrip().endswith("[Your name]") and "**Subject:**" in email["markdown"]
+    assert not [t for t in TECHNICAL if t in email["body_text"]]
+    assert kit.count(OntologyBacklog) == before_backlog
+    assert len(kit.mcp.calls_to("execute_readonly_sql")) == before_sql  # drafted from the stored turn
+    (call,) = kit.llm.calls_for("DRAFT_EMAIL_PROMPT")
+    assert call.payload["question"] == Q1 and "sales team" in call.payload["request"]
+
+
+def test_draft_email_without_the_model_uses_a_template(kit: Kit) -> None:
+    run(kit, Q1)
+    kit.llm.fail_next("DRAFT_EMAIL_PROMPT", Fail.TIMEOUT)
+    state, _ = run(kit, "write an email about the last result")
+    email = next(b for b in state["answer_payload"]["blocks"] if b["type"] == "email")
+    assert state["status"] == "answered" and "test environment" in email["body_text"]  # local data caveat
+
+
+def test_draft_email_with_no_earlier_answer(kit: Kit) -> None:
+    state, path = run(kit, "draft an email about this")
+    assert path[-3:] == ["resolve_target_turn", "log_turn", "__end__"]
+    assert "no earlier answer" in state["answer"].lower()
+
+
+# ---------------------------------------------------------------------- first question is never a follow-up
+
+
+def test_first_question_with_how_many_is_a_data_question(kit: Kit) -> None:
+    """Observed: 'how many contacts are exparing in this quater' as the first message answered
+    'There's no earlier answer in this session yet'."""
+    kit.llm.script("INTENT_ROUTER_PROMPT", {"intent": "result_followup", "target_ref": "T-1", "confidence": 0.9})
+    state, path = run(kit, "how many contacts are exparing in this quater")
+    assert "resolve_target_turn" not in path and "ground_question" in path
+    assert state["intent"] == "data_query" and "no earlier answer" not in (state["answer"] or "").lower()
+
+
+def test_how_many_after_an_answer_still_works_on_that_table(kit: Kit) -> None:
+    run(kit, Q1)
+    _, path = run(kit, "how many rows are in that table")
+    assert "result_followup" in path
+
+
+# ---------------------------------------------------------------------- long tables -> every row in Excel
+
+LONG = [[f"0000000000001{i:05d}", 10.0 + i] for i in range(25)]
+
+
+def test_long_answer_shows_ten_rows_then_offers_excel(kit: Kit) -> None:
+    kit.mcp.script("execute_readonly_sql", query_ok(LONG))
+    state, _ = run(kit, Q1)
+    blocks = state["answer_payload"]["blocks"]
+    assert [b["type"] for b in blocks][:2] == ["text", "table"]  # business words first, then the data
+    table = blocks[1]
+    assert table["row_count_shown"] == 10 and table["total_rows"] == 25
+    (offer,) = [b for b in blocks if b.get("code") == "MORE_ROWS"]
+    assert offer["message"].endswith("Would you like all 25 rows in Excel?")
+    assert state["answer"].endswith("in Excel?")  # kept in the chat history for the "yes"
+
+
+def test_yes_to_the_offer_sends_every_row_as_excel(kit: Kit) -> None:
+    kit.mcp.script("execute_readonly_sql", query_ok(LONG))
+    first, _ = run(kit, Q1)
+    routed = len(kit.llm.calls_for("INTENT_ROUTER_PROMPT"))
+    ran = len(kit.mcp.calls_to("execute_readonly_sql"))
+    state, path = run(kit, "yes please")
+    assert path[-4:] == ["resolve_target_turn", "full_results", "log_turn", "__end__"]
+    (file,) = [b for b in state["answer_payload"]["blocks"] if b["type"] == "file"]
+    rid = first["request_id"]
+    assert file["source"] == "result" and file["format"] == "xlsx" and file["row_count"] == 25
+    assert file["download_url"].endswith(f"/results/{rid}/download?format=xlsx")
+    assert state["answer"].startswith("Here are all 25 rows")
+    assert len(kit.llm.calls_for("INTENT_ROUTER_PROMPT")) == routed  # a plain yes needs no model call
+    assert len(kit.mcp.calls_to("execute_readonly_sql")) == ran  # nothing is re-run
+
+
+def test_asking_for_all_the_data_in_excel_works_without_an_offer(kit: Kit) -> None:
+    run(kit, Q1)
+    state, path = run(kit, "give me all the data in excel")
+    assert path[-3:] == ["full_results", "log_turn", "__end__"]
+    (file,) = [b for b in state["answer_payload"]["blocks"] if b["type"] == "file"]
+    assert file["row_count"] == 3
+
+
+def test_yes_without_an_offer_is_not_an_excel_request(kit: Kit) -> None:
+    run(kit, Q1)  # 3 rows: everything is already on screen, nothing was offered
+    _, path = run(kit, "yes")
+    assert "full_results" not in path
+
+
+def test_excel_request_with_no_earlier_table(kit: Kit) -> None:
+    state, path = run(kit, "send me all the rows in excel")
+    assert path[-3:] == ["resolve_target_turn", "log_turn", "__end__"]
+    assert "full_results" not in path and state["status"] == "answered"
+
+
 # ---------------------------------------------------------------------- coverage (exit criterion)
 
 
@@ -509,3 +735,22 @@ def test_every_graph_edge_is_taken(local_settings) -> None:
     if not EDGES_TAKEN:
         pytest.skip("run with the whole module to measure edge coverage")
     assert not missing, f"edges no scenario takes: {sorted(missing)}"
+
+
+# ---------------------------------------------------------------------- stop
+def test_stop_discards_the_turn_and_the_next_question_starts_clean(kit: Kit) -> None:
+    out = kit.workflow.run_turn(SESSION, USER, "a question the user stops", should_stop=lambda: True)
+    assert out.status == "cancelled" and out.answer is None
+    state = kit.state()
+    assert not [m for m in state["messages"] if "stops" in str(m.content)]  # gone from the history
+    assert kit.count(ChatSessionLog) == 0  # never logged as a turn
+    after = kit.ask(Q1)
+    assert after.status == "answered"
+    assert [m.content for m in kit.state()["messages"] if m.id.endswith(":q")] == [Q1]
+
+
+def test_stop_after_the_answer_is_ready_lets_the_turn_finish(kit: Kit) -> None:
+    seen: list[str] = []
+    out = kit.workflow.run_turn(SESSION, USER, Q1, on_step=seen.append,
+                                should_stop=lambda: "format_answer" in seen)
+    assert out.status == "answered" and seen[-1] == "log_turn" and kit.count(ChatSessionLog) == 1

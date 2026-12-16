@@ -19,12 +19,13 @@ def test_scalar_and_record_and_list() -> None:
     assert "1,284" in md and "Agreements" in md and "15.3%" in md and "0000012345" in md
 
 
-def test_large_table_is_one_line() -> None:
+def test_large_table_shows_inline_with_a_footer() -> None:
     md = render_blocks([{
         "type": "table", "title": "Revenue", "columns": [{"label": "A"}, {"label": "B"}],
         "rows": [[{"d": "1"}, {"d": "2"}]], "total_rows": 214, "truncated": True,
     }])
-    assert "214 rows" in md and "see Results" in md
+    assert "| A | B |" in md and "| 1 | 2 |" in md  # the table sits under the answer text
+    assert "Showing 1 of 214 rows</span>" in md  # short footer: the API's own notice offers the Excel file
 
 
 def test_escaping_blocks_script_and_pipes() -> None:
@@ -61,3 +62,17 @@ def test_envelope_prefers_payload_and_maps_legacy() -> None:
     legacy = envelope_from_event("not_documented", {"message": "NOT_DOCUMENTED: churn"})
     assert legacy["blocks"][0]["type"] == "notice"
     assert "churn" in legacy["blocks"][0]["message"]
+
+
+def test_full_results_file_is_an_excel_chip() -> None:
+    md = render_blocks([{"type": "file", "file_id": "r1", "format": "xlsx", "file_name": "results-r1.xlsx",
+                         "source": "result", "request_id": "r1", "row_count": 250,
+                         "download_url": "/v1/sessions/s/results/r1/download?format=xlsx"}])
+    assert "Excel file: results-r1.xlsx (250 rows)" in md and "Downloads" in md and "/v1/" not in md
+
+
+def test_more_rows_offer_reads_as_a_plain_question() -> None:
+    md = render_blocks([{"type": "notice", "level": "info", "code": "MORE_ROWS", "title": "More rows available",
+                         "message": "This result has 250 rows and the chat shows the first 10. "
+                                    "Would you like all 250 rows in Excel?"}])
+    assert md.endswith("Would you like all 250 rows in Excel?") and "notice-info" in md

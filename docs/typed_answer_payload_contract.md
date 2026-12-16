@@ -113,7 +113,8 @@ type Block =
   | ChartBlock      // optional
   | FileBlock
   | NoticeBlock
-  | ClarificationBlock;
+  | ClarificationBlock
+  | EmailBlock;     // draft email over an earlier answer
 ```
 
 Every block has at least:
@@ -254,9 +255,11 @@ Many rows × many columns (also each result set of a procedure → separate `tab
 }
 ```
 
-**Chat:**
-- Small (≤ 20 rows × ≤ 8 cols): Markdown/HTML preview using `d`
-- Larger: one line, e.g. `214 rows × 6 columns — see Results`
+**Chat:** always inline, directly under the business explanation (`text` block) that comes first:
+- `rows` holds at most the first **10** rows (and 12 columns); render them as a compact table using `d`,
+  numbers right-aligned, with a footer such as `Showing 10 of 214 rows`.
+- When `total_rows` > 10 the API follows the table with a `MORE_ROWS` notice (§4.8) that offers every row
+  in Excel. A client may show a one-click "Yes, all 214 rows in Excel" button that sends the message `yes`.
 
 **Details → Results:** full grid with column types, right-aligned numbers, paging, CSV/XLSX
 
@@ -299,6 +302,25 @@ Only simple shapes; API decides eligibility.
 **Chat:** download control · **Details → Downloads:** list entry  
 Always use `download_url` with the Bearer token (or a short-lived signed URL if the API switches to SAS later).
 
+**Every row of an earlier table** (the answer to "yes" after a `MORE_ROWS` offer, or "give me all the data
+in Excel") is a `file` block with `"source": "result"`. It is not a stored export: `download_url` is the
+result download endpoint, `file_id` and `request_id` name the earlier answer, and `row_count` is the number
+of rows in the file. Nothing is re-run.
+
+```json
+{
+  "type": "file",
+  "source": "result",
+  "file_id": "req_01HXYZ",
+  "request_id": "req_01HXYZ",
+  "format": "xlsx",
+  "file_name": "results-req_01HX.xlsx",
+  "row_count": 214,
+  "download_url": "/v1/sessions/sess_1/results/req_01HXYZ/download?format=xlsx",
+  "size_bytes": null
+}
+```
+
 ### 4.8 `notice`
 
 Empty result, NOT_DOCUMENTED, truncation, azure-only, soft failures.
@@ -315,11 +337,25 @@ Empty result, NOT_DOCUMENTED, truncation, azure-only, soft failures.
 
 | `level` | Typical use |
 |---|---|
-| `info` | Truncation, azure-only (`LOCAL_UNSUPPORTED` / `UNAVAILABLE_LOCALLY`) |
+| `info` | `MORE_ROWS` (the Excel offer), `TRUNCATED` (row cap reached), azure-only (`LOCAL_UNSUPPORTED` / `UNAVAILABLE_LOCALLY`) |
 | `warning` | Empty result, soft caveats |
 | `error` | Failure after retries (no partial data) |
 
 **Chat:** coloured callout · **Details:** —
+
+`MORE_ROWS` follows a table whose `total_rows` is above the 10-row chat preview. Its `message` always ends
+with the question `Would you like all <n> rows in Excel?`; a plain "yes" as the next message is answered
+with a `file` block with `"source": "result"` (§4.7).
+
+```json
+{
+  "type": "notice",
+  "level": "info",
+  "code": "MORE_ROWS",
+  "title": "More rows available",
+  "message": "This result has 214 rows and the chat shows the first 10. Would you like all 214 rows in Excel?"
+}
+```
 
 ### 4.9 `clarification`
 
@@ -336,6 +372,31 @@ Graph paused for a choice or missing parameters.
 ```
 
 **Chat:** question + option buttons; free-text still posts to `POST .../resume` with `{ "answer": "<choice or text>" }`  
+**Details:** —
+
+### 4.10 `email`
+
+A ready-to-send business email drafted over an earlier answer ("draft an email to the sales team about this").
+Nothing is sent: the user copies it or opens it in their mail client. Usually preceded by a short `text` block.
+
+```json
+{
+  "type": "email",
+  "subject": "Agreement 0000012345: agreement prices as of 2026-10-19",
+  "to": "sales team",
+  "body_text": "Hi team,\n\nI reviewed the agreement prices ...\n\nBest regards,\n[Your name]",
+  "markdown": "**Subject:** Agreement 0000012345: ...\n\nHi team, ..."
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `subject` | string | Subject line. |
+| `to` | string \| null | Who the user said it is for (free text, not an address). |
+| `body_text` | string | Plain text for copy / `mailto:` (greeting, paragraphs, key figures, closing, sign-off). |
+| `markdown` | string | Subject + body for clients that render Markdown. |
+
+**Chat:** an email card (subject, body) with **Copy** and **Open in email app** (`mailto:?subject=…&body=…`).  
 **Details:** —
 
 ---
@@ -530,9 +591,9 @@ Authorization: Bearer …
     {
       "type": "notice",
       "level": "info",
-      "code": "TRUNCATED",
-      "title": "Preview truncated",
-      "message": "Showing a preview of 214 rows. Open Results or download CSV/XLSX for the full set."
+      "code": "MORE_ROWS",
+      "title": "More rows available",
+      "message": "This result has 214 rows and the chat shows the first 10. Would you like all 214 rows in Excel?"
     }
   ],
   "grounding_trace": { "objects": ["dbo.fact_agreement_item"], "metrics": ["last_12_months_revenue"], "formulas": [], "filters": [], "joins": [], "as_of": "2026-10-18", "row_count": 214, "truncated": true, "data_mode": "local_mirror", "sql": "SELECT …", "caveats": [] },

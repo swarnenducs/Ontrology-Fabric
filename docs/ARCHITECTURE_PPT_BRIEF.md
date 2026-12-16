@@ -113,7 +113,7 @@ See `docs/DEPLOY_AZURE.md` for the runbook.
 - `NOT_DOCUMENTED` + ontology backlog when a concept is missing.
 - Typed answer payload + grounding trace in the UI.
 - Session ownership (users cannot open another user’s session).
-- `ONTOLOGY_GAP_SHOW` controls whether gap detail appears in chat.
+- `IPP_ONTO_GAP_SHOW` (old name `ONTOLOGY_GAP_SHOW` still accepted) controls whether gap detail appears in chat.
 
 ---
 

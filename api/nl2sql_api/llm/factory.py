@@ -65,6 +65,8 @@ def chat_model(settings: Settings, **overrides: Any) -> BaseChatModel:
     kwargs: dict[str, Any] = {"timeout": settings.LLM_TIMEOUT_S, "max_retries": settings.LLM_MAX_RETRIES}
     if settings.LLM_TEMPERATURE is not None:
         kwargs["temperature"] = settings.LLM_TEMPERATURE
+    if settings.LLM_SEED is not None and provider in ("openai", "azure_openai"):
+        kwargs["seed"] = settings.LLM_SEED  # other providers may reject an unknown argument
     if api_key is not None:
         kwargs["api_key"] = api_key
     if provider == "azure_openai":

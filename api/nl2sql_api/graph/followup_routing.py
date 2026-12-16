@@ -10,7 +10,8 @@ from typing import Any
 
 ExplainFocus = str  # all | filters | objects | formula | sql | time_window | corrections
 
-_FOLLOWUP_INTENTS = frozenset({"explain_previous", "result_followup", "refine_previous", "help"})
+_FOLLOWUP_INTENTS = frozenset({"explain_previous", "result_followup", "refine_previous", "help", "draft_email",
+                               "full_results"})
 
 
 def _norm(text: str) -> str:
@@ -24,7 +25,7 @@ _NEW_METRIC = re.compile(
     r"discount|discounts|claim|claims|invoice|invoices|"
     r"cost|costs|volume|qty|quantity|asp|list\s*price|"
     r"walk-?away|corridor|target\s*price|margin\s*accret|"
-    r"expire|expiry|expiration|start\s*date|end\s*date"
+    r"expir\w*|expar\w*|renew\w*|start\s*date|end\s*date"  # expiring / expires / typo "exparing"
     r")\b",
     re.I,
 )
@@ -43,6 +44,103 @@ _PURE_RESULT_OP = re.compile(
     r")\b",
     re.I,
 )
+
+
+# Write-ups over an earlier answer (drafted, never sent).
+_EMAIL = re.compile(
+    r"\b(draft|write|compose|prepare|create)\b.{0,40}\b(e-?mail|mail)\b"
+    r"|\b(e-?mail|mail) (this|that|it|the (result|answer|findings?|table)|(it|this|that) to)\b"
+    r"|\bturn (this|that|it) into an? (e-?mail|mail)\b",
+    re.I,
+)
+# Plain-language / key-point summaries of the earlier answer.
+_KEY_POINTS = re.compile(
+    r"\b(key (points|takeaways|insights|findings)|takeaways|in (simple|plain|business) (terms|words|language)"
+    r"|summari[sz]e (this|that|it|the (answer|result|table|above))|what does (this|that) mean)\b",
+    re.I,
+)
+
+
+# Every row of an earlier table as a spreadsheet ("give me all the data in Excel", "download the full list").
+_FULL_RESULTS = re.compile(
+    r"\b(all|full|complete|whole|entire|every)\b.{0,30}\b(data|rows?|results?|records|table|list|lines)\b"
+    r".{0,30}\b(excel|xlsx|spreadsheet|download|file)\b"
+    r"|\b(excel|xlsx|spreadsheet)\b.{0,30}\b(all|full|complete|whole|entire|every)\b"
+    r"|\b(download|export|send|give) (me )?(it|this|that|the (data|rows|result|results|table|list))"
+    r" (to|as|in) (an? )?(excel|xlsx|spreadsheet)\b"
+    r"|\bdownload (the )?(full|whole|complete|entire) (data|list|table|result|results)\b",
+    re.I,
+)
+# A short "yes" to the answer's offer of every row in Excel.
+_AFFIRM = re.compile(
+    r"^(yes|yeah|yep|yup|sure|ok|okay|please|please do|go ahead|do it|y)\b"
+    r"([ ,]+(please|thanks|thank you|send (it|them)|do it|go ahead|all of them|in excel))*[ .!]*$",
+    re.I,
+)
+FULL_RESULTS_OFFER = "in Excel?"  # the closing words of the offer in the answer (see answer_payload)
+
+
+def accepts_full_results_offer(question: str, last_answer: str | None) -> bool:
+    """True for a bare yes right after an answer that offered every row in Excel."""
+    return bool(last_answer and FULL_RESULTS_OFFER in last_answer and _AFFIRM.match(_norm(question)))
+
+
+# A count or total broken down by something ("how many products in each class of trade", "revenue per
+# franchise") needs a new grouped query: it is never answered by counting the rows of the previous table.
+# Plain "by" is not enough on its own ("sort by price" is an op on the table).
+_BREAKDOWN = re.compile(
+    r"\b(each|every|per|for (each|every|all)|broken down|breakdown|split (by|into)|group(ed)? by|"
+    r"by (class|cot|franchise|region|customer|product|agreement|contract|month|quarter|year|category|"
+    r"segment|entity|state|country|type|trade))\b",
+    re.I,
+)
+
+
+def asks_breakdown(question: str) -> bool:
+    return bool(_BREAKDOWN.search(_norm(question)))
+
+
+# Report formats come from the user's own words, never from the model alone: "export pdf" once produced a
+# PowerPoint as well, because the router answered export_ppt.
+_PDF = re.compile(r"\bpdf\b", re.I)
+_PPT = re.compile(r"\b(pptx?|power ?point|slides?|slide ?deck|deck|presentation)\b", re.I)
+_EXPORT_VERB = re.compile(
+    r"\b(export\w*|download\w*|save|create|make|generate|build|produce|give|send|share|convert|turn|put|as|into)\b",
+    re.I)
+_EXPORT_WORDS = re.compile(r"\b(export\w*|download\w*|report|document|file)\b", re.I)
+
+
+def named_export_formats(question: str) -> list[str]:
+    """Report formats the question names, in the order the workflow renders them."""
+    q = _norm(question)
+    return [f for f, rx in (("pptx", _PPT), ("pdf", _PDF)) if rx.search(q)]
+
+
+def clear_export_request(question: str) -> list[str]:
+    """Formats for an unmistakable report request ("export pdf", "make slides"); empty when unclear.
+
+    A format word plus an export verb, or a format word alone in a short message.
+    """
+    named = named_export_formats(question)
+    q = _norm(question)
+    return named if named and (_EXPORT_VERB.search(q) or len(q.split()) <= 4) else []
+
+
+def check_export_decision(question: str, intent: str, formats: list[str]) -> tuple[str, list[str]]:
+    """Hold the router's export decision to the user's words.
+
+    - Named formats win: only those files are made.
+    - An export with no format named makes one file (the one the intent implies), never two.
+    - "Export" when the user said nothing about a file or report is a misroute: answer it as data.
+    """
+    if intent not in ("export_ppt", "export_pdf"):
+        return intent, []
+    named = named_export_formats(question)
+    if named:
+        return ("export_ppt" if "pptx" in named else "export_pdf"), named
+    if not _EXPORT_WORDS.search(_norm(question)):
+        return "data_query", []
+    return intent, ["pptx" if intent == "export_ppt" else "pdf"]
 
 
 def _asks_new_metric(q: str) -> bool:
@@ -79,6 +177,18 @@ def suggest_followup(question: str) -> dict[str, Any] | None:
                  r"what (are you|can i) ask|help me get started|how do i use)\b", q):
         return {"intent": "help", "target_ref": None, "focus": None, "confidence": 0.9}
 
+    # draft an email / mail / message about an earlier answer (before explain: "email the last result")
+    if _EMAIL.search(q):
+        return {"intent": "draft_email", "target_ref": "T-1", "focus": None, "confidence": 0.95}
+
+    # every row of the earlier table as an Excel file (before key points / result ops: "all rows in that table")
+    if _FULL_RESULTS.search(q):
+        return {"intent": "full_results", "target_ref": "T-1", "focus": None, "confidence": 0.95}
+
+    # key points / plain-language summary of the earlier answer -> business explanation
+    if _KEY_POINTS.search(q):
+        return {"intent": "explain_previous", "target_ref": "T-1", "focus": "all", "confidence": 0.9}
+
     # refine previous
     if re.search(r"\b(same for|break it down|only for|instead of|change (it|that) to|"
                  r"now (do|show|run)|for last (quarter|month|year)|by franchise)\b", q):
@@ -87,6 +197,9 @@ def suggest_followup(question: str) -> dict[str, Any] | None:
     # New business metric / entity ask → do NOT treat as ops-on-prior-table.
     # Observed miss: "any rebate given in this agreement …" matched "this agreement" → result_followup.
     if _asks_new_metric(q):
+        return None
+    # "how many products in each class of trade": a new grouped count, not the previous table's row count.
+    if asks_breakdown(q):
         return None
 
     # result follow-up (ops on the returned table only — not "this agreement/contract" alone)

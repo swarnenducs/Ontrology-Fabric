@@ -1,0 +1,161 @@
+# Conversation accuracy cases: run against the REAL chat model and the local MCP server.
+#   .venv\Scripts\python -m eval.run_conversations            (all cases; costs tokens)
+#   .venv\Scripts\python -m eval.run_conversations --cases C01,C04
+#
+# Each case is one conversation. Every turn can check:
+#   route       where the message went: new_query | from_previous | explain | email | excel | help | describe
+#               (new_query = it went to the documented data again; from_previous = answered from the earlier table)
+#   status      answered | not_documented | needs_input | any (default any)
+#   sql_has_any the SQL must contain at least one of these (case-insensitive), e.g. DISTINCT / GROUP BY
+#   no_repeats  a one-column result must not repeat the same values (the "C2, C4, C4, C4 ..." bug)
+#   answer_has / answer_not   text the reply must / must not contain (case-insensitive)
+#   no_tech_words             the reply must not contain table, column or SQL words (business answers)
+#
+# The first eight cases are real misses reported by the user on 2026-12-16; keep them.
+version: 1
+cases:
+  - id: C01
+    title: List of available classes of trade returns each class once
+    source: "user report 2026-12-16 (returned 500 repeated rows)"
+    turns:
+      - say: "what are the class of trades availabe now"
+        expect: {route: new_query, status: answered, sql_has_any: [DISTINCT, GROUP BY], no_repeats: true}
+
+  - id: C02
+    title: First message "how many ..." is a data question, not a follow-up
+    source: 'user report 2026-12-16 ("There''s no earlier answer in this session yet")'
+    turns:
+      - say: "how many contacts are exparing in this quater"
+        expect: {route: new_query, answer_not: ["no earlier answer"]}
+
+  - id: C03
+    title: Expiring contracts this quarter, correctly spelt
+    source: "user report 2026-12-16"
+    turns:
+      - say: "how many contracts are expiring in this quarter"
+        expect: {route: new_query, answer_not: ["no earlier answer"]}
+
+  - id: C04
+    title: A breakdown after an answer runs a new grouped query
+    source: 'user report 2026-12-16 ("From your previous result: 5 row(s) stored")'
+    turns:
+      - say: "what are the class of trades availabe now"
+        expect: {route: new_query}
+      - say: "each class of trades having how many products listed insied it like C1 have 100 products"
+        expect: {route: new_query, sql_has_any: [GROUP BY], answer_not: ["previous result", "row(s) stored"]}
+
+  - id: C05
+    title: Customers per class of trade as a first question
+    source: "variation of C04"
+    turns:
+      - say: "how many customers are there in each class of trade"
+        expect: {route: new_query, sql_has_any: [GROUP BY], no_repeats: true}
+
+  - id: C06
+    title: A new measure after a price answer goes back to the data
+    source: "earlier production miss (rebate after a price table)"
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "any rebate given in this agreement 0000012345"
+        expect: {route: new_query, answer_not: ["previous result"]}
+
+  - id: C07
+    title: Row count of the previous table stays a follow-up
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "how many rows are in that table?"
+        expect: {route: from_previous, status: answered}
+
+  - id: C08
+    title: Top N of the previous table stays a follow-up
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "show me the top 3 by price from that result"
+        expect: {route: from_previous, status: answered}
+
+  - id: C09
+    title: Explain with a typo is an explanation in business words
+    source: 'earlier production miss ("can you explaine the data" went to describe_object)'
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "can you explaine the data"
+        expect: {route: explain, status: answered, no_tech_words: true}
+
+  - id: C10
+    title: Key points in simple terms
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "give me the key points in simple terms"
+        expect: {route: explain, status: answered, answer_has: ["Key points"], no_tech_words: true}
+
+  - id: C11
+    title: SQL only when asked
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "show me the SQL"
+        expect: {route: explain, status: answered, answer_has: ["SELECT"]}
+
+  - id: C12
+    title: Draft an email over the previous answer
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "draft an email to my manager about this"
+        expect: {route: email, status: answered, answer_has: ["Subject"], no_tech_words: true}
+
+  - id: C13
+    title: Long list, then yes, gives every row in Excel
+    turns:
+      - say: "List every product with its agreement price across all agreements"
+        expect: {route: new_query, status: answered, answer_has: ["in Excel?"]}
+      - say: "yes"
+        expect: {route: excel, status: answered}
+
+  - id: C14
+    title: A plain yes with nothing offered is not an Excel request
+    turns:
+      # A one-row answer, so the app makes no Excel offer for the yes to accept.
+      - say: "How many products are on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "yes"
+        expect: {answer_not: ["Excel file"]}
+
+  - id: C15
+    title: Help
+    turns:
+      - say: "what can you do?"
+        expect: {route: help, status: answered}
+
+  - id: C16
+    title: Same question for another agreement re-runs the data
+    turns:
+      - say: "What is the agreement price for each product on agreement 0000012345?"
+        expect: {route: new_query, status: answered}
+      - say: "same for agreement 0000067890"
+        expect: {route: new_query}
+
+  - id: C17
+    title: A rank ask the earlier table cannot answer runs a new query (real miss)
+    source: '"top 5 aggrement having more business impact" stopped with "Cannot extract from the previous result"'
+    turns:
+      - say: "List all agreements with their description and validity dates"
+        expect: {route: new_query, status: answered}
+      - say: "top 5 aggrement having more business impact"
+        expect: {route: new_query, answer_not: ["Cannot extract", "previous result"]}
+
+  - id: C18
+    title: Follow-ups about "these five agreements" use exactly those five (real miss)
+    source: '"can you five me the common product this five aggrement has" invented its own five and found 0 rows'
+    turns:
+      - say: "give me top 5 agreements by total claim revenue in the last 12 months"
+        expect: {route: new_query, status: answered}
+      - say: "can you give me the common products these five agreements have"
+        expect: {route: new_query, status: answered, sql_has_any: ["0000012345"]}
+      - say: "which agreement has which product among them"
+        expect: {route: new_query, status: answered, sql_has_any: ["0000012345"]}
