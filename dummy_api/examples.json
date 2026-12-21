@@ -1,0 +1,4541 @@
+[
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "yes"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0003",
+          "status": "answered",
+          "answer": "Here are all 3 rows as an Excel file.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Here are all 3 rows as an Excel file."
+            },
+            {
+              "type": "file",
+              "source": "result",
+              "file_id": "req_0003",
+              "request_id": "req_0003",
+              "format": "xlsx",
+              "file_name": "results-req_0003.xlsx",
+              "row_count": 3,
+              "size_bytes": null,
+              "download_url": "/v1/sessions/sess_0002/results/req_0003/download?format=xlsx"
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0003",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Here are all 3 rows as an Excel file."
+              },
+              {
+                "type": "file",
+                "source": "result",
+                "file_id": "req_0003",
+                "request_id": "req_0003",
+                "format": "xlsx",
+                "file_name": "results-req_0003.xlsx",
+                "row_count": 3,
+                "size_bytes": null,
+                "download_url": "/v1/sessions/sess_0002/results/req_0003/download?format=xlsx"
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0003",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0003",
+          "status": "answered",
+          "context_tokens": 180
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "text"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0004",
+          "status": "answered",
+          "answer": "An **agreement price** is the contracted per-each price on a pricing agreement (condition type `ZBPR`). It is stored in `AGREEMENT_DERIVED_EA_AMOUNT` on `dbo.fact_agreement_item`.\n\n- *Realized* price is what was actually invoiced.\n- *List* price is the catalogue price before any agreement.\n\nAsk for a specific agreement number to see its prices.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "An **agreement price** is the contracted per-each price on a pricing agreement (condition type `ZBPR`). It is stored in `AGREEMENT_DERIVED_EA_AMOUNT` on `dbo.fact_agreement_item`.\n\n- *Realized* price is what was actually invoiced.\n- *List* price is the catalogue price before any agreement.\n\nAsk for a specific agreement number to see its prices."
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0004",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "An **agreement price** is the contracted per-each price on a pricing agreement (condition type `ZBPR`). It is stored in `AGREEMENT_DERIVED_EA_AMOUNT` on `dbo.fact_agreement_item`.\n\n- *Realized* price is what was actually invoiced.\n- *List* price is the catalogue price before any agreement.\n\nAsk for a specific agreement number to see its prices."
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0004",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0004",
+          "status": "answered",
+          "context_tokens": 360
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "show a table"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0005",
+          "status": "answered",
+          "answer": "3 products are priced on agreement 0000012345.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "3 products are priced on agreement 0000012345."
+            },
+            {
+              "type": "table",
+              "title": "Agreement prices",
+              "columns": [
+                {
+                  "key": "AGREEMENT_PROD_NUM",
+                  "label": "Product #",
+                  "value_type": "string",
+                  "semantic_type": "identifier"
+                },
+                {
+                  "key": "AGREEMENT_DERIVED_EA_AMOUNT",
+                  "label": "Agreement price",
+                  "value_type": "decimal",
+                  "semantic_type": "currency",
+                  "currency": "USD"
+                }
+              ],
+              "rows": [
+                [
+                  {
+                    "v": "000000000000100001",
+                    "d": "000000000000100001"
+                  },
+                  {
+                    "v": "32.12",
+                    "d": "32.12"
+                  }
+                ],
+                [
+                  {
+                    "v": "000000000000100007",
+                    "d": "000000000000100007"
+                  },
+                  {
+                    "v": "22.61",
+                    "d": "22.61"
+                  }
+                ],
+                [
+                  {
+                    "v": "000000000000100010",
+                    "d": "000000000000100010"
+                  },
+                  {
+                    "v": "208.53",
+                    "d": "208.53"
+                  }
+                ]
+              ],
+              "row_count_shown": 3,
+              "total_rows": 3,
+              "truncated": false,
+              "download_urls": {
+                "csv": "/v1/sessions/sess_0002/results/req_0005/download?format=csv",
+                "xlsx": "/v1/sessions/sess_0002/results/req_0005/download?format=xlsx"
+              }
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0005",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "3 products are priced on agreement 0000012345."
+              },
+              {
+                "type": "table",
+                "title": "Agreement prices",
+                "columns": [
+                  {
+                    "key": "AGREEMENT_PROD_NUM",
+                    "label": "Product #",
+                    "value_type": "string",
+                    "semantic_type": "identifier"
+                  },
+                  {
+                    "key": "AGREEMENT_DERIVED_EA_AMOUNT",
+                    "label": "Agreement price",
+                    "value_type": "decimal",
+                    "semantic_type": "currency",
+                    "currency": "USD"
+                  }
+                ],
+                "rows": [
+                  [
+                    {
+                      "v": "000000000000100001",
+                      "d": "000000000000100001"
+                    },
+                    {
+                      "v": "32.12",
+                      "d": "32.12"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "000000000000100007",
+                      "d": "000000000000100007"
+                    },
+                    {
+                      "v": "22.61",
+                      "d": "22.61"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "000000000000100010",
+                      "d": "000000000000100010"
+                    },
+                    {
+                      "v": "208.53",
+                      "d": "208.53"
+                    }
+                  ]
+                ],
+                "row_count_shown": 3,
+                "total_rows": 3,
+                "truncated": false,
+                "download_urls": {
+                  "csv": "/v1/sessions/sess_0002/results/req_0005/download?format=csv",
+                  "xlsx": "/v1/sessions/sess_0002/results/req_0005/download?format=xlsx"
+                }
+              }
+            ],
+            "grounding_trace": {
+              "objects": [
+                "dbo.fact_agreement_item"
+              ],
+              "metrics": [
+                "agreement_product_price_per_ea"
+              ],
+              "formulas": [
+                "AGREEMENT_DERIVED_EA_AMOUNT"
+              ],
+              "filters": [
+                "CONDITION_TYPE = 'ZBPR'"
+              ],
+              "joins": [],
+              "as_of": "2026-10-18",
+              "row_count": 3,
+              "truncated": false,
+              "data_mode": "local_mirror",
+              "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+              "caveats": []
+            },
+            "files": []
+          },
+          "trace": {
+            "objects": [
+              "dbo.fact_agreement_item"
+            ],
+            "metrics": [
+              "agreement_product_price_per_ea"
+            ],
+            "formulas": [
+              "AGREEMENT_DERIVED_EA_AMOUNT"
+            ],
+            "filters": [
+              "CONDITION_TYPE = 'ZBPR'"
+            ],
+            "joins": [],
+            "as_of": "2026-10-18",
+            "row_count": 3,
+            "truncated": false,
+            "data_mode": "local_mirror",
+            "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+            "caveats": []
+          },
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0005",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0005",
+          "status": "answered",
+          "context_tokens": 540
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "no rows"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0006",
+          "status": "answered",
+          "answer": "No rows matched agreement 0000099999 as of 2026-10-18.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "No rows matched agreement 0000099999 as of 2026-10-18."
+            },
+            {
+              "type": "notice",
+              "level": "warning",
+              "code": "EMPTY_RESULT",
+              "title": "No data",
+              "message": "The query ran but returned no rows. Check the agreement number or date."
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0006",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "No rows matched agreement 0000099999 as of 2026-10-18."
+              },
+              {
+                "type": "notice",
+                "level": "warning",
+                "code": "EMPTY_RESULT",
+                "title": "No data",
+                "message": "The query ran but returned no rows. Check the agreement number or date."
+              }
+            ],
+            "grounding_trace": {
+              "objects": [
+                "dbo.fact_agreement_item"
+              ],
+              "metrics": [
+                "agreement_product_price_per_ea"
+              ],
+              "formulas": [
+                "AGREEMENT_DERIVED_EA_AMOUNT"
+              ],
+              "filters": [
+                "CONDITION_TYPE = 'ZBPR'"
+              ],
+              "joins": [],
+              "as_of": "2026-10-18",
+              "row_count": 0,
+              "truncated": false,
+              "data_mode": "local_mirror",
+              "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+              "caveats": []
+            },
+            "files": []
+          },
+          "trace": {
+            "objects": [
+              "dbo.fact_agreement_item"
+            ],
+            "metrics": [
+              "agreement_product_price_per_ea"
+            ],
+            "formulas": [
+              "AGREEMENT_DERIVED_EA_AMOUNT"
+            ],
+            "filters": [
+              "CONDITION_TYPE = 'ZBPR'"
+            ],
+            "joins": [],
+            "as_of": "2026-10-18",
+            "row_count": 0,
+            "truncated": false,
+            "data_mode": "local_mirror",
+            "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+            "caveats": []
+          },
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0006",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0006",
+          "status": "answered",
+          "context_tokens": 720
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "how many agreements"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0007",
+          "status": "answered",
+          "answer": "There are 1,284 current agreements as of 2026-10-18.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "scalar",
+              "label": "Current agreements",
+              "value": {
+                "v": "1284",
+                "d": "1,284"
+              },
+              "value_type": "integer",
+              "semantic_type": "count",
+              "unit": null,
+              "currency": null,
+              "as_of": "2026-10-18"
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0007",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "scalar",
+                "label": "Current agreements",
+                "value": {
+                  "v": "1284",
+                  "d": "1,284"
+                },
+                "value_type": "integer",
+                "semantic_type": "count",
+                "unit": null,
+                "currency": null,
+                "as_of": "2026-10-18"
+              }
+            ],
+            "grounding_trace": {
+              "objects": [
+                "dbo.dim_agreement"
+              ],
+              "metrics": [
+                "current_agreement_count"
+              ],
+              "formulas": [
+                "AGREEMENT_DERIVED_EA_AMOUNT"
+              ],
+              "filters": [
+                "CONDITION_TYPE = 'ZBPR'"
+              ],
+              "joins": [],
+              "as_of": "2026-10-18",
+              "row_count": 1,
+              "truncated": false,
+              "data_mode": "local_mirror",
+              "sql": "SELECT COUNT(*) AS n FROM dbo.dim_agreement WHERE status = 'CURRENT'",
+              "caveats": []
+            },
+            "files": []
+          },
+          "trace": {
+            "objects": [
+              "dbo.dim_agreement"
+            ],
+            "metrics": [
+              "current_agreement_count"
+            ],
+            "formulas": [
+              "AGREEMENT_DERIVED_EA_AMOUNT"
+            ],
+            "filters": [
+              "CONDITION_TYPE = 'ZBPR'"
+            ],
+            "joins": [],
+            "as_of": "2026-10-18",
+            "row_count": 1,
+            "truncated": false,
+            "data_mode": "local_mirror",
+            "sql": "SELECT COUNT(*) AS n FROM dbo.dim_agreement WHERE status = 'CURRENT'",
+            "caveats": []
+          },
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0007",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0007",
+          "status": "answered",
+          "context_tokens": 900
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "rebate"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0008",
+          "status": "answered",
+          "answer": "Agreement 0000012345 rebates and fees as of 2026-10-18.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Agreement 0000012345 rebates and fees as of 2026-10-18."
+            },
+            {
+              "type": "record",
+              "title": "Agreement 0000012345",
+              "fields": [
+                {
+                  "key": "rebate_pct",
+                  "label": "Rebate %",
+                  "value": {
+                    "v": "0.153",
+                    "d": "15.3%"
+                  },
+                  "value_type": "decimal",
+                  "semantic_type": "percent",
+                  "precision": 18,
+                  "scale": "percent"
+                },
+                {
+                  "key": "admin_fee_pct",
+                  "label": "Admin fee %",
+                  "value": {
+                    "v": "0.025",
+                    "d": "2.5%"
+                  },
+                  "value_type": "decimal",
+                  "semantic_type": "percent",
+                  "scale": "percent"
+                }
+              ]
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0008",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Agreement 0000012345 rebates and fees as of 2026-10-18."
+              },
+              {
+                "type": "record",
+                "title": "Agreement 0000012345",
+                "fields": [
+                  {
+                    "key": "rebate_pct",
+                    "label": "Rebate %",
+                    "value": {
+                      "v": "0.153",
+                      "d": "15.3%"
+                    },
+                    "value_type": "decimal",
+                    "semantic_type": "percent",
+                    "precision": 18,
+                    "scale": "percent"
+                  },
+                  {
+                    "key": "admin_fee_pct",
+                    "label": "Admin fee %",
+                    "value": {
+                      "v": "0.025",
+                      "d": "2.5%"
+                    },
+                    "value_type": "decimal",
+                    "semantic_type": "percent",
+                    "scale": "percent"
+                  }
+                ]
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0008",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0008",
+          "status": "answered",
+          "context_tokens": 1080
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "list the products"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0009",
+          "status": "answered",
+          "answer": "Five products are on the agreement.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Five products are on the agreement."
+            },
+            {
+              "type": "list",
+              "label": "Products",
+              "items": [
+                {
+                  "v": "PROD-001",
+                  "d": "PROD-001"
+                },
+                {
+                  "v": "PROD-002",
+                  "d": "PROD-002"
+                },
+                {
+                  "v": "PROD-003",
+                  "d": "PROD-003"
+                },
+                {
+                  "v": "PROD-004",
+                  "d": "PROD-004"
+                },
+                {
+                  "v": "PROD-005",
+                  "d": "PROD-005"
+                }
+              ],
+              "total_items": 5,
+              "truncated": false
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0009",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Five products are on the agreement."
+              },
+              {
+                "type": "list",
+                "label": "Products",
+                "items": [
+                  {
+                    "v": "PROD-001",
+                    "d": "PROD-001"
+                  },
+                  {
+                    "v": "PROD-002",
+                    "d": "PROD-002"
+                  },
+                  {
+                    "v": "PROD-003",
+                    "d": "PROD-003"
+                  },
+                  {
+                    "v": "PROD-004",
+                    "d": "PROD-004"
+                  },
+                  {
+                    "v": "PROD-005",
+                    "d": "PROD-005"
+                  }
+                ],
+                "total_items": 5,
+                "truncated": false
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0009",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0009",
+          "status": "answered",
+          "context_tokens": 1260
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "revenue by agreement"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0010",
+          "status": "answered",
+          "answer": "Revenue over the 12 months to 2026-10-18 by agreement:",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Revenue over the 12 months to 2026-10-18 by agreement:"
+            },
+            {
+              "type": "table",
+              "id": "blk_table_1",
+              "title": "Revenue by agreement",
+              "columns": [
+                {
+                  "key": "AGREEMENT_NUM",
+                  "label": "Agreement #",
+                  "value_type": "string",
+                  "semantic_type": "identifier"
+                },
+                {
+                  "key": "revenue",
+                  "label": "Revenue",
+                  "value_type": "decimal",
+                  "semantic_type": "currency",
+                  "currency": "USD"
+                }
+              ],
+              "rows": [
+                [
+                  {
+                    "v": "0000000001",
+                    "d": "0000000001"
+                  },
+                  {
+                    "v": "1000.000000",
+                    "d": "1,000.00"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000002",
+                    "d": "0000000002"
+                  },
+                  {
+                    "v": "1017.350000",
+                    "d": "1,017.35"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000003",
+                    "d": "0000000003"
+                  },
+                  {
+                    "v": "1034.700000",
+                    "d": "1,034.70"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000004",
+                    "d": "0000000004"
+                  },
+                  {
+                    "v": "1052.050000",
+                    "d": "1,052.05"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000005",
+                    "d": "0000000005"
+                  },
+                  {
+                    "v": "1069.400000",
+                    "d": "1,069.40"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000006",
+                    "d": "0000000006"
+                  },
+                  {
+                    "v": "1086.750000",
+                    "d": "1,086.75"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000007",
+                    "d": "0000000007"
+                  },
+                  {
+                    "v": "1104.100000",
+                    "d": "1,104.10"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000008",
+                    "d": "0000000008"
+                  },
+                  {
+                    "v": "1121.450000",
+                    "d": "1,121.45"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000009",
+                    "d": "0000000009"
+                  },
+                  {
+                    "v": "1138.800000",
+                    "d": "1,138.80"
+                  }
+                ],
+                [
+                  {
+                    "v": "0000000010",
+                    "d": "0000000010"
+                  },
+                  {
+                    "v": "1156.150000",
+                    "d": "1,156.15"
+                  }
+                ]
+              ],
+              "row_count_shown": 10,
+              "total_rows": 214,
+              "truncated": true,
+              "next_page_url": "/v1/sessions/sess_0002/results/req_0010?page=2&page_size=50",
+              "download_urls": {
+                "csv": "/v1/sessions/sess_0002/results/req_0010/download?format=csv",
+                "xlsx": "/v1/sessions/sess_0002/results/req_0010/download?format=xlsx"
+              }
+            },
+            {
+              "type": "chart",
+              "chart_type": "bar",
+              "title": "Revenue by agreement",
+              "x_key": "AGREEMENT_NUM",
+              "y_keys": [
+                "revenue"
+              ],
+              "source_table_block_id": "blk_table_1"
+            },
+            {
+              "type": "notice",
+              "level": "info",
+              "code": "MORE_ROWS",
+              "title": "More rows available",
+              "message": "This result has 214 rows and the chat shows the first 10. Would you like all 214 rows in Excel?"
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0010",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Revenue over the 12 months to 2026-10-18 by agreement:"
+              },
+              {
+                "type": "table",
+                "id": "blk_table_1",
+                "title": "Revenue by agreement",
+                "columns": [
+                  {
+                    "key": "AGREEMENT_NUM",
+                    "label": "Agreement #",
+                    "value_type": "string",
+                    "semantic_type": "identifier"
+                  },
+                  {
+                    "key": "revenue",
+                    "label": "Revenue",
+                    "value_type": "decimal",
+                    "semantic_type": "currency",
+                    "currency": "USD"
+                  }
+                ],
+                "rows": [
+                  [
+                    {
+                      "v": "0000000001",
+                      "d": "0000000001"
+                    },
+                    {
+                      "v": "1000.000000",
+                      "d": "1,000.00"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000002",
+                      "d": "0000000002"
+                    },
+                    {
+                      "v": "1017.350000",
+                      "d": "1,017.35"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000003",
+                      "d": "0000000003"
+                    },
+                    {
+                      "v": "1034.700000",
+                      "d": "1,034.70"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000004",
+                      "d": "0000000004"
+                    },
+                    {
+                      "v": "1052.050000",
+                      "d": "1,052.05"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000005",
+                      "d": "0000000005"
+                    },
+                    {
+                      "v": "1069.400000",
+                      "d": "1,069.40"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000006",
+                      "d": "0000000006"
+                    },
+                    {
+                      "v": "1086.750000",
+                      "d": "1,086.75"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000007",
+                      "d": "0000000007"
+                    },
+                    {
+                      "v": "1104.100000",
+                      "d": "1,104.10"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000008",
+                      "d": "0000000008"
+                    },
+                    {
+                      "v": "1121.450000",
+                      "d": "1,121.45"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000009",
+                      "d": "0000000009"
+                    },
+                    {
+                      "v": "1138.800000",
+                      "d": "1,138.80"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "0000000010",
+                      "d": "0000000010"
+                    },
+                    {
+                      "v": "1156.150000",
+                      "d": "1,156.15"
+                    }
+                  ]
+                ],
+                "row_count_shown": 10,
+                "total_rows": 214,
+                "truncated": true,
+                "next_page_url": "/v1/sessions/sess_0002/results/req_0010?page=2&page_size=50",
+                "download_urls": {
+                  "csv": "/v1/sessions/sess_0002/results/req_0010/download?format=csv",
+                  "xlsx": "/v1/sessions/sess_0002/results/req_0010/download?format=xlsx"
+                }
+              },
+              {
+                "type": "chart",
+                "chart_type": "bar",
+                "title": "Revenue by agreement",
+                "x_key": "AGREEMENT_NUM",
+                "y_keys": [
+                  "revenue"
+                ],
+                "source_table_block_id": "blk_table_1"
+              },
+              {
+                "type": "notice",
+                "level": "info",
+                "code": "MORE_ROWS",
+                "title": "More rows available",
+                "message": "This result has 214 rows and the chat shows the first 10. Would you like all 214 rows in Excel?"
+              }
+            ],
+            "grounding_trace": {
+              "objects": [
+                "dbo.fact_agreement_item"
+              ],
+              "metrics": [
+                "last_12_months_revenue"
+              ],
+              "formulas": [
+                "AGREEMENT_DERIVED_EA_AMOUNT"
+              ],
+              "filters": [
+                "CONDITION_TYPE = 'ZBPR'"
+              ],
+              "joins": [],
+              "as_of": "2026-10-18",
+              "row_count": 214,
+              "truncated": true,
+              "data_mode": "local_mirror",
+              "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+              "caveats": []
+            },
+            "files": []
+          },
+          "trace": {
+            "objects": [
+              "dbo.fact_agreement_item"
+            ],
+            "metrics": [
+              "last_12_months_revenue"
+            ],
+            "formulas": [
+              "AGREEMENT_DERIVED_EA_AMOUNT"
+            ],
+            "filters": [
+              "CONDITION_TYPE = 'ZBPR'"
+            ],
+            "joins": [],
+            "as_of": "2026-10-18",
+            "row_count": 214,
+            "truncated": true,
+            "data_mode": "local_mirror",
+            "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+            "caveats": []
+          },
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0010",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0010",
+          "status": "answered",
+          "context_tokens": 1440
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "yes"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0011",
+          "status": "answered",
+          "answer": "Here are all 214 rows as an Excel file.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Here are all 214 rows as an Excel file."
+            },
+            {
+              "type": "file",
+              "source": "result",
+              "file_id": "req_0010",
+              "request_id": "req_0010",
+              "format": "xlsx",
+              "file_name": "results-req_0010.xlsx",
+              "row_count": 214,
+              "size_bytes": null,
+              "download_url": "/v1/sessions/sess_0002/results/req_0010/download?format=xlsx"
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0011",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Here are all 214 rows as an Excel file."
+              },
+              {
+                "type": "file",
+                "source": "result",
+                "file_id": "req_0010",
+                "request_id": "req_0010",
+                "format": "xlsx",
+                "file_name": "results-req_0010.xlsx",
+                "row_count": 214,
+                "size_bytes": null,
+                "download_url": "/v1/sessions/sess_0002/results/req_0010/download?format=xlsx"
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0011",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0011",
+          "status": "answered",
+          "context_tokens": 1620
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "price"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "clarification",
+        "data": {
+          "request_id": "req_0012",
+          "question": {
+            "kind": "ambiguity_resolution",
+            "question": "By \"price\" do you mean agreement, realized, list, base or Base-6 price?",
+            "options": [
+              "Agreement",
+              "Realized",
+              "List",
+              "Base",
+              "Base-6"
+            ],
+            "request_id": "req_0012"
+          },
+          "payload": {
+            "payload_version": "1.0",
+            "status": "clarification",
+            "request_id": "req_0012",
+            "as_of": null,
+            "blocks": [
+              {
+                "type": "clarification",
+                "kind": "ambiguity_resolution",
+                "question": "By \"price\" do you mean agreement, realized, list, base or Base-6 price?",
+                "options": [
+                  "Agreement",
+                  "Realized",
+                  "List",
+                  "Base",
+                  "Base-6"
+                ],
+                "allow_free_text": true
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0012",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0012",
+          "status": "needs_input",
+          "context_tokens": 1620
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/resume",
+    "body": {
+      "answer": "Agreement"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0013",
+          "status": "answered",
+          "answer": "3 products are priced on agreement 0000012345.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "3 products are priced on agreement 0000012345."
+            },
+            {
+              "type": "table",
+              "title": "Agreement prices",
+              "columns": [
+                {
+                  "key": "AGREEMENT_PROD_NUM",
+                  "label": "Product #",
+                  "value_type": "string",
+                  "semantic_type": "identifier"
+                },
+                {
+                  "key": "AGREEMENT_DERIVED_EA_AMOUNT",
+                  "label": "Agreement price",
+                  "value_type": "decimal",
+                  "semantic_type": "currency",
+                  "currency": "USD"
+                }
+              ],
+              "rows": [
+                [
+                  {
+                    "v": "000000000000100001",
+                    "d": "000000000000100001"
+                  },
+                  {
+                    "v": "32.12",
+                    "d": "32.12"
+                  }
+                ],
+                [
+                  {
+                    "v": "000000000000100007",
+                    "d": "000000000000100007"
+                  },
+                  {
+                    "v": "22.61",
+                    "d": "22.61"
+                  }
+                ],
+                [
+                  {
+                    "v": "000000000000100010",
+                    "d": "000000000000100010"
+                  },
+                  {
+                    "v": "208.53",
+                    "d": "208.53"
+                  }
+                ]
+              ],
+              "row_count_shown": 3,
+              "total_rows": 3,
+              "truncated": false,
+              "download_urls": {
+                "csv": "/v1/sessions/sess_0002/results/req_0013/download?format=csv",
+                "xlsx": "/v1/sessions/sess_0002/results/req_0013/download?format=xlsx"
+              }
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0013",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "3 products are priced on agreement 0000012345."
+              },
+              {
+                "type": "table",
+                "title": "Agreement prices",
+                "columns": [
+                  {
+                    "key": "AGREEMENT_PROD_NUM",
+                    "label": "Product #",
+                    "value_type": "string",
+                    "semantic_type": "identifier"
+                  },
+                  {
+                    "key": "AGREEMENT_DERIVED_EA_AMOUNT",
+                    "label": "Agreement price",
+                    "value_type": "decimal",
+                    "semantic_type": "currency",
+                    "currency": "USD"
+                  }
+                ],
+                "rows": [
+                  [
+                    {
+                      "v": "000000000000100001",
+                      "d": "000000000000100001"
+                    },
+                    {
+                      "v": "32.12",
+                      "d": "32.12"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "000000000000100007",
+                      "d": "000000000000100007"
+                    },
+                    {
+                      "v": "22.61",
+                      "d": "22.61"
+                    }
+                  ],
+                  [
+                    {
+                      "v": "000000000000100010",
+                      "d": "000000000000100010"
+                    },
+                    {
+                      "v": "208.53",
+                      "d": "208.53"
+                    }
+                  ]
+                ],
+                "row_count_shown": 3,
+                "total_rows": 3,
+                "truncated": false,
+                "download_urls": {
+                  "csv": "/v1/sessions/sess_0002/results/req_0013/download?format=csv",
+                  "xlsx": "/v1/sessions/sess_0002/results/req_0013/download?format=xlsx"
+                }
+              }
+            ],
+            "grounding_trace": {
+              "objects": [
+                "dbo.fact_agreement_item"
+              ],
+              "metrics": [
+                "agreement_product_price_per_ea"
+              ],
+              "formulas": [
+                "AGREEMENT_DERIVED_EA_AMOUNT"
+              ],
+              "filters": [
+                "CONDITION_TYPE = 'ZBPR'"
+              ],
+              "joins": [],
+              "as_of": "2026-10-18",
+              "row_count": 3,
+              "truncated": false,
+              "data_mode": "local_mirror",
+              "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+              "caveats": []
+            },
+            "files": []
+          },
+          "trace": {
+            "objects": [
+              "dbo.fact_agreement_item"
+            ],
+            "metrics": [
+              "agreement_product_price_per_ea"
+            ],
+            "formulas": [
+              "AGREEMENT_DERIVED_EA_AMOUNT"
+            ],
+            "filters": [
+              "CONDITION_TYPE = 'ZBPR'"
+            ],
+            "joins": [],
+            "as_of": "2026-10-18",
+            "row_count": 3,
+            "truncated": false,
+            "data_mode": "local_mirror",
+            "sql": "SELECT TOP (500) i.AGREEMENT_PROD_NUM, i.AGREEMENT_DERIVED_EA_AMOUNT FROM dbo.fact_agreement_item AS i WHERE i.CONDITION_TYPE = 'ZBPR'",
+            "caveats": []
+          },
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0013",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0013",
+          "status": "answered",
+          "context_tokens": 1800
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "email"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0014",
+          "status": "answered",
+          "answer": "Draft email for the sales team. Nothing was sent.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Draft email for the sales team. Nothing was sent."
+            },
+            {
+              "type": "email",
+              "subject": "Agreement 0000012345: agreement prices as of 2026-10-18",
+              "to": "sales team",
+              "body_text": "Hi team,\n\nThree products are priced on agreement 0000012345. The highest agreement price is 208.53.\n\nBest regards,\n[Your name]",
+              "markdown": "**Subject:** Agreement 0000012345: agreement prices as of 2026-10-18\n\nHi team,\n\nThree products are priced on agreement 0000012345. The highest agreement price is 208.53.\n\nBest regards,\n[Your name]"
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0014",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Draft email for the sales team. Nothing was sent."
+              },
+              {
+                "type": "email",
+                "subject": "Agreement 0000012345: agreement prices as of 2026-10-18",
+                "to": "sales team",
+                "body_text": "Hi team,\n\nThree products are priced on agreement 0000012345. The highest agreement price is 208.53.\n\nBest regards,\n[Your name]",
+                "markdown": "**Subject:** Agreement 0000012345: agreement prices as of 2026-10-18\n\nHi team,\n\nThree products are priced on agreement 0000012345. The highest agreement price is 208.53.\n\nBest regards,\n[Your name]"
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0014",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0014",
+          "status": "answered",
+          "context_tokens": 1980
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "pdf"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0015",
+          "status": "exported",
+          "answer": "Your PDF report is ready.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Your PDF report is ready."
+            },
+            {
+              "type": "file",
+              "file_id": "860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+              "format": "pdf",
+              "file_name": "Session_Results_2026-10-18.pdf",
+              "download_url": "/v1/exports/860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+              "size_bytes": 22
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0015",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Your PDF report is ready."
+              },
+              {
+                "type": "file",
+                "file_id": "860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+                "format": "pdf",
+                "file_name": "Session_Results_2026-10-18.pdf",
+                "download_url": "/v1/exports/860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+                "size_bytes": 22
+              }
+            ],
+            "grounding_trace": null,
+            "files": [
+              {
+                "file_id": "860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+                "format": "pdf",
+                "request_ids": [],
+                "file_name": "Session_Results_2026-10-18.pdf",
+                "size_bytes": 22,
+                "pages": 2,
+                "created_at": "2026-12-21T09:31:06.049504+00:00",
+                "download_url": "/v1/exports/860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0"
+              }
+            ]
+          },
+          "trace": null,
+          "files": [
+            {
+              "file_id": "860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0",
+              "format": "pdf",
+              "request_ids": [],
+              "file_name": "Session_Results_2026-10-18.pdf",
+              "size_bytes": 22,
+              "pages": 2,
+              "created_at": "2026-12-21T09:31:06.049504+00:00",
+              "download_url": "/v1/exports/860ccadb-8736-4c8f-9f0e-9bb2c69ddfd0"
+            }
+          ],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0015",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0015",
+          "status": "exported",
+          "context_tokens": 2160
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "powerpoint"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0016",
+          "status": "exported",
+          "answer": "Your PPTX report is ready.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "Your PPTX report is ready."
+            },
+            {
+              "type": "file",
+              "file_id": "828012dd-b4f1-4795-8066-845e59e0de76",
+              "format": "pptx",
+              "file_name": "Session_Results_2026-10-18.pptx",
+              "download_url": "/v1/exports/828012dd-b4f1-4795-8066-845e59e0de76",
+              "size_bytes": 15
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0016",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "Your PPTX report is ready."
+              },
+              {
+                "type": "file",
+                "file_id": "828012dd-b4f1-4795-8066-845e59e0de76",
+                "format": "pptx",
+                "file_name": "Session_Results_2026-10-18.pptx",
+                "download_url": "/v1/exports/828012dd-b4f1-4795-8066-845e59e0de76",
+                "size_bytes": 15
+              }
+            ],
+            "grounding_trace": null,
+            "files": [
+              {
+                "file_id": "828012dd-b4f1-4795-8066-845e59e0de76",
+                "format": "pptx",
+                "request_ids": [],
+                "file_name": "Session_Results_2026-10-18.pptx",
+                "size_bytes": 15,
+                "pages": 2,
+                "created_at": "2026-12-21T09:31:07.050109+00:00",
+                "download_url": "/v1/exports/828012dd-b4f1-4795-8066-845e59e0de76"
+              }
+            ]
+          },
+          "trace": null,
+          "files": [
+            {
+              "file_id": "828012dd-b4f1-4795-8066-845e59e0de76",
+              "format": "pptx",
+              "request_ids": [],
+              "file_name": "Session_Results_2026-10-18.pptx",
+              "size_bytes": 15,
+              "pages": 2,
+              "created_at": "2026-12-21T09:31:07.050109+00:00",
+              "download_url": "/v1/exports/828012dd-b4f1-4795-8066-845e59e0de76"
+            }
+          ],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0016",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0016",
+          "status": "exported",
+          "context_tokens": 2340
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "churn"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "not_documented",
+        "data": {
+          "request_id": "req_0017",
+          "message": "This isn't documented in the Gold Layer ontology: no metric for 'churn'. It's been logged for the data team.",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "not_documented",
+            "request_id": "req_0017",
+            "as_of": null,
+            "blocks": [
+              {
+                "type": "notice",
+                "level": "warning",
+                "code": "NOT_DOCUMENTED",
+                "title": "Not documented",
+                "message": "This isn't documented in the Gold Layer ontology: no metric for 'churn'. It's been logged for the data team."
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0017"
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0017",
+          "status": "not_documented",
+          "context_tokens": 2520
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "margin accretive"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "error",
+        "data": {
+          "code": "unavailable",
+          "message": "UNAVAILABLE_LOCALLY: that procedure runs only against Fabric.",
+          "request_id": "req_0018",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "unavailable",
+            "request_id": "req_0018",
+            "as_of": null,
+            "blocks": [
+              {
+                "type": "notice",
+                "level": "info",
+                "code": "UNAVAILABLE_LOCALLY",
+                "title": "Can't run that here",
+                "message": "UNAVAILABLE_LOCALLY: that procedure runs only against Fabric."
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0018"
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0018",
+          "status": "unavailable",
+          "context_tokens": 2700
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "fail this"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "error",
+        "data": {
+          "code": "failed",
+          "message": "The data service is not reachable right now.",
+          "request_id": "req_0019",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "error",
+            "request_id": "req_0019",
+            "as_of": null,
+            "blocks": [
+              {
+                "type": "notice",
+                "level": "error",
+                "code": "FAILED",
+                "title": "Something went wrong",
+                "message": "The data service is not reachable right now."
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0019"
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0019",
+          "status": "failed",
+          "context_tokens": 2880
+        }
+      }
+    ]
+  },
+  {
+    "path": "/v1/sessions/sess_0002/messages",
+    "body": {
+      "text": "heatmap"
+    },
+    "events": [
+      {
+        "event": "progress",
+        "data": {
+          "step": "manage_context",
+          "label": "Reading the conversation"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "intent_router",
+          "label": "Understanding the request"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "ground_question",
+          "label": "Finding the documented data"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "generate_sql",
+          "label": "Writing the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "execute_sql",
+          "label": "Running the query"
+        }
+      },
+      {
+        "event": "progress",
+        "data": {
+          "step": "format_answer",
+          "label": "Writing the answer"
+        }
+      },
+      {
+        "event": "answer",
+        "data": {
+          "request_id": "req_0020",
+          "status": "answered",
+          "answer": "The answer includes a block this client may not know yet.",
+          "payload_version": "1.0",
+          "blocks": [
+            {
+              "type": "text",
+              "markdown": "The answer includes a block this client may not know yet."
+            },
+            {
+              "type": "heatmap",
+              "title": "Not a real block",
+              "note": "Render this as the unknown-type fallback."
+            }
+          ],
+          "as_of": "2026-10-18",
+          "payload": {
+            "payload_version": "1.0",
+            "status": "answer",
+            "request_id": "req_0020",
+            "as_of": "2026-10-18",
+            "blocks": [
+              {
+                "type": "text",
+                "markdown": "The answer includes a block this client may not know yet."
+              },
+              {
+                "type": "heatmap",
+                "title": "Not a real block",
+                "note": "Render this as the unknown-type fallback."
+              }
+            ],
+            "grounding_trace": null,
+            "files": []
+          },
+          "trace": null,
+          "files": [],
+          "calls": [
+            {
+              "seq": 1,
+              "kind": "llm",
+              "name": "INTENT_ROUTER_PROMPT",
+              "duration_ms": 120,
+              "status": "ok"
+            },
+            {
+              "seq": 2,
+              "kind": "mcp",
+              "name": "resolve_ontology",
+              "duration_ms": 40,
+              "status": "ok"
+            },
+            {
+              "seq": 3,
+              "kind": "llm",
+              "name": "SQL_GENERATION_PROMPT",
+              "duration_ms": 180,
+              "status": "ok"
+            },
+            {
+              "seq": 4,
+              "kind": "mcp",
+              "name": "execute_readonly_sql",
+              "duration_ms": 30,
+              "status": "ok"
+            },
+            {
+              "seq": 5,
+              "kind": "llm",
+              "name": "ANSWER_SYNTHESIS_PROMPT",
+              "duration_ms": 150,
+              "status": "ok"
+            }
+          ],
+          "api": [
+            {
+              "endpoint": "llm/INTENT_ROUTER_PROMPT",
+              "logs": {
+                "seq": 1,
+                "duration_ms": 120,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/resolve_ontology",
+              "logs": {
+                "seq": 2,
+                "duration_ms": 40,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/SQL_GENERATION_PROMPT",
+              "logs": {
+                "seq": 3,
+                "duration_ms": 180,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "mcp/execute_readonly_sql",
+              "logs": {
+                "seq": 4,
+                "duration_ms": 30,
+                "status": "ok"
+              }
+            },
+            {
+              "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+              "logs": {
+                "seq": 5,
+                "duration_ms": 150,
+                "status": "ok"
+              }
+            }
+          ],
+          "log": {
+            "request_id": "req_0020",
+            "api": [
+              {
+                "endpoint": "llm/INTENT_ROUTER_PROMPT",
+                "logs": {
+                  "seq": 1,
+                  "duration_ms": 120,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/resolve_ontology",
+                "logs": {
+                  "seq": 2,
+                  "duration_ms": 40,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/SQL_GENERATION_PROMPT",
+                "logs": {
+                  "seq": 3,
+                  "duration_ms": 180,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "mcp/execute_readonly_sql",
+                "logs": {
+                  "seq": 4,
+                  "duration_ms": 30,
+                  "status": "ok"
+                }
+              },
+              {
+                "endpoint": "llm/ANSWER_SYNTHESIS_PROMPT",
+                "logs": {
+                  "seq": 5,
+                  "duration_ms": 150,
+                  "status": "ok"
+                }
+              }
+            ],
+            "latency_ms": 520
+          }
+        }
+      },
+      {
+        "event": "done",
+        "data": {
+          "request_id": "req_0020",
+          "status": "answered",
+          "context_tokens": 3060
+        }
+      }
+    ]
+  }
+]
