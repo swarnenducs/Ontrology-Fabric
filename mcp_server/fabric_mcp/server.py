@@ -3,7 +3,7 @@ API's admin routes.
 
     python -m fabric_mcp.server          # streamable HTTP at http://MCP_HOST:MCP_PORT/MCP_PATH
 
-Tools (all read-only; none changes data):
+Read-only tools (replace_ontology is separately enabled for administrators):
   resolve_ontology, describe_object, validate_sql, execute_readonly_sql, execute_documented_procedure,
   generate_ppt_report, generate_pdf_report, ontology_status
 
@@ -16,13 +16,16 @@ needs an Entra access token issued for ``MCP_AUTH_AUDIENCE`` by ``MCP_AUTH_TENAN
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+import hmac
 import json
 import logging
 import time
 from datetime import date
 from typing import Annotated, Any
 
-from fastmcp import FastMCP
+import anyio
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.jwt import JWTVerifier
@@ -114,7 +117,7 @@ def _data_through(settings: Settings) -> str | None:
         return None
 
 
-def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, engine=None, auth=...) -> FastMCP:
+def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, engine=None, auth=..., store=None) -> FastMCP:
     """Build the server. ``engine`` replaces the Gold engine (tests); ``auth`` overrides the verifier
     (default: none locally, Entra in azure)."""
     if auth is ...:
@@ -123,6 +126,38 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
                   strict_input_validation=True)
     mode = settings.data_mode
     data_through = _data_through(settings)
+
+    readers = store.readers if store else nullcontext()
+
+    def current_ontology():
+        return store.current.onto if store else onto
+
+    if store and settings.MCP_UPLOAD_SECRET:
+        def authorize_upload(secret: str) -> None:
+            expected = settings.MCP_UPLOAD_SECRET.get_secret_value()
+            if not hmac.compare_digest(secret.encode(), expected.encode()):
+                raise ToolError("Upload authorization failed")
+
+        @mcp.tool(annotations=READ_ONLY)
+        def ontology_snapshot(secret: str) -> dict:
+            """Admin only. Identify the active revision and export legacy YAML for SQL archival."""
+            authorize_upload(secret)
+            return store.snapshot()
+
+        @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+        async def replace_ontology(ctx: Context, markdown: Annotated[str, Field(min_length=1, max_length=1048576)], secret: str,
+                             revision: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]) -> dict:
+            """Admin only. Validate and replace the complete ontology and its embeddings."""
+            authorize_upload(secret)
+            stages = ("validation", "embedding", "indexing", "verification", "activation", "cleanup")
+
+            def report(stage):
+                try:
+                    anyio.from_thread.run(ctx.report_progress, stages.index(stage), len(stages), stage)
+                except Exception:
+                    log.warning("Could not send ontology progress notification")
+
+            return await anyio.to_thread.run_sync(store.replace, markdown, revision, report)
 
     def logged(tool: str, started: float, **fields: Any) -> None:
         log.info("tool %s %s (%d ms)", tool, " ".join(f"{k}={v}" for k, v in fields.items()),
@@ -137,7 +172,9 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         join plan, metrics, views, procedures, rules, ambiguities, and NOT_DOCUMENTED findings.
         ``clarifications`` are earlier answers to clarifying questions ({term, meaning})."""
         started = time.monotonic()
-        ctx = retriever.retrieve(question, [c.model_dump() for c in clarifications or []])
+        with readers:
+            active = store.current if store else retriever
+            ctx = active.retrieve(question, [c.model_dump() for c in clarifications or []])
         logged("resolve_ontology", started, status=ctx.status, objects=len(ctx.objects))
         return ResolveOntologyOutput(status=ctx.status, not_documented=ctx.not_documented,
                                      context=ctx.model_dump(mode="json"), context_yaml=ctx.to_prompt_yaml(),
@@ -148,7 +185,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         """What the ontology documents about a name: condition code, entity, table, view, procedure, metric,
         column or business term. Answered from the ontology only; unknown names are NOT_DOCUMENTED."""
         started = time.monotonic()
-        out = _describe(onto, name)
+        out = _describe(current_ontology(), name)
         logged("describe_object", started, status=out.status, matches=len(out.matches))
         return out
 
@@ -157,7 +194,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         """Check generated T-SQL without running it: read-only single SELECT, documented objects and columns
         only, row cap, and the ontology's semantic rules. Errors block execution; warnings do not."""
         started = time.monotonic()
-        res = run_validation(sql, onto, ValidationContext(**(grounding or GroundingFlags()).model_dump()))
+        res = run_validation(sql, current_ontology(), ValidationContext(**(grounding or GroundingFlags()).model_dump()))
         logged("validate_sql", started, ok=res.ok, errors=",".join(res.codes("error")) or "-")
         d = res.as_dict()
         return ValidateSqlOutput(status="ok" if res.ok else "invalid", errors=_issues(res.errors),
@@ -169,10 +206,11 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         read-only and return columns and rows. ``error`` carries the database message for the correction
         loop; it is for the caller, not for end users."""
         started = time.monotonic()
+        snapshot = current_ontology()
         ctx = ValidationContext(**(grounding or GroundingFlags()).model_dump())
         base = {"data_mode": mode, "as_of": date.today().isoformat(), "data_through": data_through}
         try:
-            r = execute_readonly(sql, settings=settings, onto=onto, ctx=ctx, engine=engine)
+            r = execute_readonly(sql, settings=settings, onto=snapshot, ctx=ctx, engine=engine)
         except SqlValidationError as exc:
             logged("execute_readonly_sql", started, status="invalid", errors=",".join(exc.result.codes("error")))
             return QueryOutput(status="invalid", errors=_issues(exc.result.errors),
@@ -187,7 +225,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
             logged("execute_readonly_sql", started, status="error")
             return QueryOutput(status="error", error=str(exc)[:2000], **base)
         logged("execute_readonly_sql", started, status="ok", rows=r.row_count, truncated=r.truncated)
-        objects = sorted(run_validation(r.tsql, onto, ctx).objects)
+        objects = sorted(run_validation(r.tsql, snapshot, ctx).objects)
         return QueryOutput(status="ok", columns=r.columns, rows=json_rows(r.rows), row_count=r.row_count,
                            truncated=r.truncated, row_cap=r.row_cap, sql=r.tsql, elapsed_ms=r.elapsed_ms,
                            warnings=_issues(r.warnings), objects=objects, **base)
@@ -201,7 +239,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
         signature is documented; the parameters must be exactly the documented ones. Fabric only: locally
         the result is UNAVAILABLE_LOCALLY."""
         started = time.monotonic()
-        out = _run_procedure(procedure, params or {}, settings=settings, onto=onto, engine=engine)
+        out = _run_procedure(procedure, params or {}, settings=settings, onto=current_ontology(), engine=engine)
         logged("execute_documented_procedure", started, status=out.status, procedure=out.procedure,
                params=",".join(sorted(params or {})) or "-")  # names only, never values
         return out
@@ -235,6 +273,10 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
     def ontology_status() -> OntologyStatusOutput:
         """The loaded ontology's version and integrity report (findings, waivers) and the state of the
         retrieval index. For the API's admin and health routes; nothing is re-read or rebuilt."""
+        with readers:
+            return status_snapshot(current_ontology(), store.current if store else retriever)
+
+    def status_snapshot(onto, retriever):
         rep = onto.integrity
         index = getattr(retriever, "index", None)
         try:
@@ -259,10 +301,19 @@ def main() -> None:  # pragma: no cover - starts a network server
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
-    onto = get_ontology(settings)
-    check_gold_ready(settings, onto)  # fails with the fix in the message
-    retriever = retriever_from_settings(settings, onto)  # refuses a missing, stale or foreign index
-    server = create_server(settings, onto=onto, retriever=retriever)
+    from fabric_mcp.ontology.uploads import OntologyStore
+
+    seed = settings.resolve(settings.CHROMA_PATH)
+    store = None
+    if settings.MCP_UPLOAD_SECRET or (seed.with_name(seed.name + "_live") / "active.yml").exists():
+        store = OntologyStore(settings)
+        retriever = store.current
+        onto = retriever.onto
+    else:
+        onto = get_ontology(settings)
+        retriever = retriever_from_settings(settings, onto)
+    check_gold_ready(settings, onto)
+    server = create_server(settings, onto=onto, retriever=retriever, store=store)
     server.run(transport="http", host=settings.MCP_HOST, port=settings.MCP_PORT, path=settings.MCP_PATH,
                show_banner=False)
 

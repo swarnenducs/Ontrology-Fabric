@@ -49,7 +49,7 @@ def test_api01_me_local(api: ApiKit) -> None:
     r = api.client.get("/v1/me", headers=api.user("user_a"))
     assert r.status_code == 200
     assert r.json() == {"user_id": "user_a", "roles": [], "environment": "local",
-                        "features": {"procedures_available": False, "exports": ["pptx", "pdf"],
+                        "features": {"ontology_upload": False, "procedures_available": False, "exports": ["pptx", "pdf"],
                                      "data_mode": "local_mirror"}}
 
 
@@ -501,7 +501,8 @@ def test_api10_openapi_lists_every_planned_route() -> None:
         ("GET", "/v1/exports/{file_id}"), ("POST", "/v1/sessions/{session_id}/feedback"),
         ("DELETE", "/v1/sessions/{session_id}"),
         ("GET", "/admin/health/deep"), ("GET", "/admin/config"), ("GET", "/admin/ontology/integrity"),
-        ("POST", "/admin/ontology/reindex"), ("GET", "/admin/backlog"), ("PATCH", "/admin/backlog/{item_id}"),
+        ("GET", "/admin/ontology/versions"), ("GET", "/admin/ontology/versions/{number}"),
+        ("POST", "/admin/ontology/upload"), ("POST", "/admin/ontology/reindex"), ("GET", "/admin/backlog"), ("PATCH", "/admin/backlog/{item_id}"),
         ("GET", "/admin/feedback"), ("GET", "/admin/sessions"), ("POST", "/admin/summaries/retry"),
         ("POST", "/admin/retention/purge"), ("POST", "/admin/eval/run"),
         ("GET", "/health"), ("GET", "/ready"), ("POST", "/auth/dev-token"),
@@ -554,3 +555,42 @@ def test_stop_with_nothing_running(api: ApiKit) -> None:
     r = api.client.post(f"/v1/sessions/{sid}/stop", headers=api.user())
     assert r.status_code == 200 and r.json() == {"stopped": False}
     assert_error(api.client.post(f"/v1/sessions/{sid}/stop", headers=api.user("user_b")), 404, "not_found")
+
+
+def test_ontology_upload(api: ApiKit, admin_key_current, monkeypatch):
+    from pydantic import SecretStr
+
+    path = "/admin/ontology/upload"
+    headers = api.admin(admin_key_current.value)
+    body = {"filename": "ontology.md", "markdown": "example"}
+    assert api.client.post(path, json=body, headers=api.user()).status_code == 401
+    settings = api.app.state.settings
+    api.app.state.settings = settings.model_copy(update={"MCP_UPLOAD_SECRET": SecretStr("a" * 32)})
+    assert api.client.post(path, json={**body, "filename": "a.txt"}, headers=headers).status_code == 422
+    result = {"status": "updated", "version": "2.0", "documents": 95}
+    live = dict(revision="seed", version="1.0", documents=93, markdown="seed contents")
+    monkeypatch.setattr(api.kit.mcp, "ontology_snapshot", lambda key: live, raising=False)
+
+    def replace(md, key, revision, progress=None):
+        if progress:
+            progress("validation")
+        if result["status"] == "updated":
+            live.update(revision=revision, version="2.0", documents=95)
+        return result
+
+    monkeypatch.setattr(api.kit.mcp, "replace_ontology", replace, raising=False)
+    assert api.client.post(path, json=body, headers=headers).json() == {**result, "id": 2}
+    result["status"] = "invalid"
+    assert api.client.post(path, json=body, headers=headers).status_code == 422
+    versions = "/admin/ontology/versions"
+    history = api.client.get(versions, headers=headers).json()
+    assert [(r["id"], r["active"]) for r in history] == [(2, True), (1, False)]
+    assert api.client.get(versions + "/1", headers=headers).text == "seed contents"
+    assert api.client.get(versions + "/2", headers=headers).text == body["markdown"]
+    assert api.client.get(versions + "/2", headers=api.user()).status_code == 401
+    stream = api.client.post(path, json=body, headers={**headers, "Accept": "text/event-stream"})
+    assert stream.text.index("archive") < stream.text.index("validation") < stream.text.index("event: error")
+    assert "invalid_ontology" in stream.text and "event: complete" not in stream.text
+    result["status"] = "updated"
+    stream = api.client.post(path, json=body, headers={**headers, "Accept": "text/event-stream"})
+    assert stream.text.index("validation") < stream.text.index("finalize") < stream.text.index("event: complete")

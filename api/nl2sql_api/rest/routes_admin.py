@@ -1,12 +1,16 @@
 """``/admin``: admin key **and** Admin-role JWT on every route (plan.md §11a, KEY-01 – KEY-08)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from fastapi.responses import Response, StreamingResponse
+from nl2sql_api.db.session_models import OntologyVersion
+from nl2sql_api.services.ontology_versions import OntologyVersions
 from nl2sql_api import __version__
 from nl2sql_api.graph.mcp_gateway import McpError
 from nl2sql_api.rest.auth import AdminCaller
@@ -20,6 +24,9 @@ from nl2sql_api.rest.schemas import (
     ConfigOut,
     EvalOut,
     OntologyOut,
+    OntologyUploadIn,
+    OntologyUploadOut,
+    OntologyVersionOut,
     PurgeOut,
     ReindexOut,
     RetryOut,
@@ -62,6 +69,87 @@ def config(request: Request, svc: Services = Depends(services)) -> ConfigOut:
 @router.get("/ontology/integrity", response_model=OntologyOut)
 def ontology_integrity(svc: Services = Depends(services)) -> OntologyOut:
     return _ontology(svc)
+
+
+def _versions(request: Request, svc: Services = Depends(services)) -> OntologyVersions:
+    secret = request.app.state.settings.MCP_UPLOAD_SECRET
+    if not secret:
+        raise ApiError(503, "upload_disabled", "Ontology uploads are disabled.")
+    return OntologyVersions(svc.admin.sessions, svc.workflow.deps.mcp, secret.get_secret_value())
+
+
+@router.get("/ontology/versions", response_model=list[OntologyVersionOut])
+def ontology_versions(archive: OntologyVersions = Depends(_versions)):
+    try:
+        return archive.history()
+    except McpError as exc:
+        raise ApiError(503, "mcp_unavailable", "Cannot verify the active ontology.") from exc
+
+
+@router.get("/ontology/versions/{number}", response_class=Response)
+def ontology_source(number: int, svc: Services = Depends(services)):
+    with svc.admin.sessions() as db:
+        row = db.get(OntologyVersion, number)
+        if not row:
+            raise ApiError(404, "not_found", "Ontology revision not found.")
+        return Response(row.markdown, media_type="text/markdown", headers={
+            "Content-Disposition": f'attachment; filename="ontology-{number}.md"', "Cache-Control": "no-store"})
+
+
+@router.post("/ontology/upload", response_model=OntologyUploadOut,
+             responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}})
+def upload_ontology(request: Request, body: OntologyUploadIn, caller: AdminCaller = Depends(admin_caller),
+                    archive: OntologyVersions = Depends(_versions)) -> OntologyUploadOut | StreamingResponse:
+    """Archive a full Markdown revision in SQL and replace the active Chroma index."""
+    if not body.markdown.strip() or len(body.markdown.encode("utf8")) > 1048576:
+        raise ApiError(422, "invalid_file", "Choose a nonempty Markdown file up to 1 MiB.")
+    args = (archive, body, caller.principal.user_id)
+    if "text/event-stream" in request.headers.get("accept", ""):
+        return StreamingResponse(_upload_events(*args), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return _run_upload(*args)
+
+
+async def _upload_events(archive, body, user):
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+
+    def send(name, data):
+        loop.call_soon_threadsafe(events.put_nowait, (name, data))
+
+    def worker():
+        try:
+            result = _run_upload(archive, body, user, lambda stage: send("progress", {"stage": stage}))
+            send("complete", result.model_dump())
+        except ApiError as exc:
+            send("error", {"code": exc.code, "message": exc.message})
+        except Exception:
+            log.error("Ontology update could not be confirmed")
+            send("error", {"message": "Update unconfirmed. Check revision history before retrying."})
+
+    task = asyncio.create_task(asyncio.to_thread(worker))
+    while True:
+        try:
+            name, data = await asyncio.wait_for(events.get(), timeout=10)
+        except asyncio.TimeoutError:
+            yield ": keepalive\n\n"
+            continue
+        yield f"event: {name}\ndata: {json.dumps(data)}\n\n"
+        if name != "progress":
+            await task
+            return
+
+
+def _run_upload(archive, body, user, progress=None):
+    try:
+        result = archive.upload(body.filename, body.markdown, user, progress=progress)
+    except McpError as exc:
+        raise ApiError(503, "upload_failed", "Could not confirm the ontology update.") from exc
+    if result.get("status") == "invalid":
+        raise ApiError(422, "invalid_ontology", "Check the YAML fence, ontology schema, overlays and waivers.")
+    if result.get("status") == "busy":
+        raise ApiError(409, "upload_busy", "Another ontology is being indexed. Try again later.")
+    return OntologyUploadOut.model_validate(result)
 
 
 @router.post("/ontology/reindex", response_model=ReindexOut)

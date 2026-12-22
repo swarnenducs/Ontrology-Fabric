@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -27,10 +27,12 @@ FabricAuth = Literal["interactive", "service_principal", "managed_identity", "cl
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 # Names of every setting whose value must never be shown (API-08, KEY-09).
-SECRET_SETTING_NAMES: frozenset[str] = frozenset({"EMBED_API_KEY", "AZURE_CLIENT_SECRET"})
+SECRET_SETTING_NAMES: frozenset[str] = frozenset({"EMBED_API_KEY", "AZURE_CLIENT_SECRET", "MCP_UPLOAD_SECRET"})
 
 
 class Settings(BaseSettings):
+    # Only the combined app subclass overrides this. Never configurable via environment.
+    embedded_mcp: ClassVar[bool] = False
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
@@ -48,6 +50,7 @@ class Settings(BaseSettings):
     MCP_PATH: str = Field("/mcp", pattern=r"^/[A-Za-z0-9/_-]*$")
     # azure: callers present an Entra access token for this app (RS256, checked against the tenant's JWKS)
     MCP_AUTH_TENANT_ID: str | None = None
+    MCP_UPLOAD_SECRET: SecretStr | None = Field(None, min_length=32)
     MCP_AUTH_AUDIENCE: str | None = None  # the MCP app registration, e.g. api://fabric-gold-mcp
     # client ids (azp / appid claim) allowed to call: the API's managed identity / app registration
     MCP_ALLOWED_CLIENT_IDS: Annotated[list[str], NoDecode] = Field(default_factory=list)
@@ -107,11 +110,12 @@ class Settings(BaseSettings):
         if self.APP_ENV == "local" and self.MCP_HOST not in _LOOPBACK:
             problems.append("MCP_HOST must be a loopback address when APP_ENV=local (the local server has no auth)")
         if self.APP_ENV == "azure":
-            for name in ("MCP_AUTH_TENANT_ID", "MCP_AUTH_AUDIENCE"):
-                if not getattr(self, name):
-                    problems.append(f"{name} is required when APP_ENV=azure (callers must present Entra tokens)")
-            if not self.MCP_ALLOWED_CLIENT_IDS:
-                problems.append("MCP_ALLOWED_CLIENT_IDS is required when APP_ENV=azure (the API's client id)")
+            if not self.embedded_mcp:
+                for name in ("MCP_AUTH_TENANT_ID", "MCP_AUTH_AUDIENCE"):
+                    if not getattr(self, name):
+                        problems.append(f"{name} is required when APP_ENV=azure (callers must present Entra tokens)")
+                if not self.MCP_ALLOWED_CLIENT_IDS:
+                    problems.append("MCP_ALLOWED_CLIENT_IDS is required when APP_ENV=azure (the API's client id)")
             for name in ("FABRIC_SQL_ENDPOINT", "FABRIC_DATABASE", "FABRIC_AUTH"):
                 if not getattr(self, name):
                     problems.append(f"{name} is required when APP_ENV=azure")

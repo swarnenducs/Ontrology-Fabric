@@ -311,3 +311,19 @@ class LgCheckpointWrite(Base):
     channel: Mapped[str] = mapped_column(String(255))
     type: Mapped[str | None] = mapped_column(String(32))
     value: Mapped[bytes | None] = mapped_column(Blob)
+
+
+class OntologyVersion(Base):
+    """Immutable source per submission. The live MCP revision identifies the active row."""
+
+    __tablename__ = "ontology_versions"
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    revision: Mapped[str] = mapped_column(String(64), unique=True)
+    filename: Mapped[str] = mapped_column(LongText)
+    markdown: Mapped[str] = mapped_column(LongText)
+    uploaded_by: Mapped[str] = mapped_column(LongText)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    version: Mapped[str | None] = mapped_column(LongText)
+    documents: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16))

@@ -53,6 +53,9 @@ EXPECTED: dict[str, dict[str, tuple[str, int | None, bool]]] = {
     "answer_feedback": {"id": (B, None, False), "user_id": (S, 128, False), "session_id": (S, 64, False),
                         "request_id": (S, 64, False), "rating": (SI, None, False), "comment": (T, None, True),
                         "created_at": (DT, None, False)},
+    "ontology_versions": {"id": (B, None, False), "revision": (S, 64, False), "filename": (T, None, False),
+                          "markdown": (T, None, False), "uploaded_by": (T, None, False), "created_at": (DT, None, False),
+                          "version": (T, None, True), "documents": (I, None, True), "status": (S, 16, False)},
     "ontology_backlog": {"id": (B, None, False), "session_id": (S, 64, False), "requested_concept": (T, None, False),
                          "reason": (T, None, True), "suggested_object": (S, 256, True), "created_at": (DT, None, False),
                          "status": (S, 16, False), "triage_note": (T, None, True), "triaged_by": (S, 160, True),
@@ -79,7 +82,7 @@ INDEXES = {
     "ontology_backlog": {"ix_ontology_backlog_session_id": ["session_id"]},
     "export_files": {"ix_export_files_user_id": ["user_id"]},
 }
-UNIQUES = {"chat_session_log": [["request_id"]], "session_summaries": [["session_id"]],
+UNIQUES = {"ontology_versions": [["revision"]], "chat_session_log": [["request_id"]], "session_summaries": [["session_id"]],
            "context_snapshots": [["session_id", "version"]], "answer_feedback": [["user_id", "request_id"]]}
 
 

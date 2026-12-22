@@ -120,7 +120,7 @@ export interface MeOut {
   user_id: string;
   roles: string[];
   environment: "local" | "azure";
-  features: { data_mode?: string; exports?: string[] };
+  features: { ontology_upload?: boolean; data_mode?: string; exports?: string[] };
 }
 
 export interface ContextOut {

@@ -9,6 +9,23 @@ import type {
   StreamEvent,
 } from "./types";
 
+interface UploadResult {
+  id: number;
+  status: "updated" | "cleanup_pending";
+  version: string;
+  documents: number;
+}
+
+export interface OntologyRevision {
+  id: number;
+  filename: string;
+  version: string | null;
+  uploaded_by: string;
+  created_at: string;
+  status: string;
+  active: boolean;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -75,6 +92,78 @@ export class ApiClient {
     }
     if (r.status === 401) this.token = null;
     throw new ApiError(r.status, code, message);
+  }
+
+  private async adminHeaders(key: string, local: boolean) {
+    const headers: Record<string, string> = { "Content-Type": "application/json", "X-Admin-API-Key": key };
+    if (local) {
+      const token = await this.fetcher("/auth/dev-token", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: this.user, roles: ["Admin"] }),
+      });
+      if (!token.ok) return this.fail(token);
+      headers.Authorization = "Bearer " + (await token.json()).access_token;
+    }
+    return headers;
+  }
+
+  async ontologyVersions(key: string, local: boolean): Promise<OntologyRevision[]> {
+    const response = await this.fetcher("/admin/ontology/versions", { headers: await this.adminHeaders(key, local) });
+    if (!response.ok) return this.fail(response);
+    return response.json();
+  }
+
+  async downloadOntology(id: number, key: string, local: boolean) {
+    const response = await this.fetcher("/admin/ontology/versions/" + id, { headers: await this.adminHeaders(key, local) });
+    if (!response.ok) return this.fail(response);
+    await this.saveFile(response, "ontology-" + id + ".md");
+  }
+
+  async uploadOntology(file: File, key: string, local: boolean, onStage: (stage: string) => void): Promise<UploadResult> {
+    let markdown: string;
+    try {
+      markdown = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    } catch {
+      throw new Error("Choose a readable UTF-8 file.");
+    }
+    const headers = await this.adminHeaders(key, local);
+    headers.Accept = "text/event-stream";
+    const response = await this.fetcher("/admin/ontology/upload", {
+      method: "POST", headers, body: JSON.stringify({ filename: file.name, markdown }),
+    });
+    if (response.status === 503) {
+      const body = await response.json();
+      throw new Error(body.error?.code === "upload_disabled" ? "Ontology uploads are disabled on this server."
+        : "Update unconfirmed. Check the MCP server and active ontology before retrying.");
+    }
+    if (!response.ok) return this.fail(response);
+    if (!response.headers.get("content-type")?.includes("text/event-stream")) return response.json();
+    const reader = response.body?.getReader();
+    const interrupted = "Progress stream interrupted. Check revision history before retrying.";
+    if (!reader) throw new Error(interrupted);
+    const decoder = new TextDecoder();
+    let result: UploadResult | undefined;
+    let failure: string | undefined;
+    const parser = createSseParser(({ event, data }) => {
+      if (event === "progress" && typeof data.stage === "string") onStage(data.stage);
+      if (event === "complete") result = data as unknown as UploadResult;
+      if (event === "error") failure = String(data.message ?? interrupted);
+    });
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        parser.feed(decoder.decode(value, { stream: true }));
+      }
+      parser.feed(decoder.decode());
+      parser.end();
+    } catch {
+      throw new Error(interrupted);
+    } finally {
+      reader.releaseLock();
+    }
+    if (failure || !result) throw new Error(failure || interrupted);
+    return result;
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -148,6 +237,10 @@ export class ApiClient {
       throw new ApiError(0, "unreachable", "The service is not reachable right now. Please try again in a moment.");
     }
     if (!r.ok) return this.fail(r);
+    await this.saveFile(r, fallbackName);
+  }
+
+  private async saveFile(r: Response, fallbackName: string) {
     const blob = await r.blob();
     const match = /filename="?([^";]+)"?/i.exec(r.headers.get("content-disposition") ?? "");
     const a = document.createElement("a");

@@ -235,12 +235,16 @@ def readonly_chroma_client(path: Path, runtime_dir: Path | None = None):
     return chroma_client(copy)
 
 
-def build_index(onto: Ontology, embedder: Embedder, client, name: str, identity: dict[str, str]):
+def build_index(onto: Ontology, embedder: Embedder, client, name: str, identity: dict[str, str], *, progress=None):
     """(Re)create the collection from scratch. Returns the collection."""
     docs = build_documents(onto)
+    if progress:
+        progress("embedding")
     vectors = embedder.embed_documents([d.text for d in docs])
     if len(vectors) != len(docs):
         raise RuntimeError(f"embedder returned {len(vectors)} vectors for {len(docs)} documents")
+    if progress:
+        progress("indexing")
     try:
         client.delete_collection(name)
     except Exception:  # noqa: BLE001 - chromadb raises different errors per version when it does not exist

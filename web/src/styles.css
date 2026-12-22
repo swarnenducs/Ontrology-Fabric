@@ -153,3 +153,29 @@ code, pre { font-family: "Cascadia Code", Consolas, monospace; font-size: 0.85em
 .user-col .user-bubble { max-width: 100%; }
 .link.edit { font-size: 12px; margin-top: 2px; opacity: 0; transition: opacity 0.15s; }
 .row.user:hover .link.edit, .link.edit:focus { opacity: 1; }
+
+.ontology { color: var(--text); width: min(460px, 92vw); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.ontology::backdrop { background: rgb(31 26 36 / 40%); }
+.ontology form, .ontology label { display: grid; gap: 16px; }
+.ontology label { gap: 8px; font-weight: 600; }
+.ontology input { min-width: 0; width: 100%; }
+.ontology h2, .ontology p { margin: 0; }
+.ontology p { color: var(--muted); line-height: 1.5; }
+.ontology [role=alert] { color: #a31946; }
+.ontology [role=status] { background: var(--tint); padding: 12px; border-radius: 10px; }
+.ontology footer { display: flex; justify-content: flex-end; gap: 8px; }
+.ontology .revisions { max-height: 30vh; overflow: auto; border-block: 1px solid var(--line); }
+.ontology article { display: grid; justify-items: start; gap: 4px; padding: 10px 0; overflow-wrap: anywhere; }
+.ontology article + article { border-top: 1px solid var(--line); }
+.ontology small { color: var(--muted); }
+.upload-progress { margin: 0; padding: 8px; list-style: none; border: 1px solid var(--line); border-radius: 12px; }
+.upload-progress li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: .88rem; color: var(--muted); }
+.upload-progress li::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--line); flex-shrink: 0; }
+.upload-progress small { margin-left: auto; color: inherit; white-space: nowrap; }
+.upload-progress [data-state="Done"] { color: #21684d; }
+.upload-progress [data-state="Done"]::before { background: currentColor; border-color: currentColor; }
+.upload-progress [aria-current] { color: var(--purple-dark); background: var(--tint); font-weight: 600; }
+.upload-progress [data-state="In progress"]::before { border-color: var(--purple) transparent var(--purple) var(--purple); animation: upload-spin .8s linear infinite; }
+.upload-progress [data-state="Stopped"], .upload-progress [data-state="Pending"] { color: #a31946; background: #fff1f5; }
+@keyframes upload-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .upload-progress [data-state="In progress"]::before { animation: none; } }

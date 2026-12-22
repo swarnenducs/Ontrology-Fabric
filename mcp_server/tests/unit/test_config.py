@@ -54,7 +54,7 @@ def test_mcp_has_no_api_or_ui_settings() -> None:
 
 
 def test_public_view_hides_secret_values() -> None:
-    s = Settings(_env_file=None, EMBED_API_KEY="emb-secret-value", AZURE_CLIENT_SECRET="sp-secret-value")
+    s = Settings(_env_file=None, MCP_UPLOAD_SECRET="z" * 32, EMBED_API_KEY="emb-secret-value", AZURE_CLIENT_SECRET="sp-secret-value")
     view = s.public_view()
     rendered = repr(view) + repr(s)
     assert "emb-secret-value" not in rendered and "sp-secret-value" not in rendered

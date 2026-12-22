@@ -136,6 +136,8 @@ class McpGateway(Protocol):
     def execute_documented_procedure(self, procedure: str, params: dict[str, Any]) -> ProcedureOut: ...
     def generate_report(self, fmt: Literal["pptx", "pdf"], spec: dict[str, Any],
                         results: list[dict[str, Any]]) -> ReportFileOut: ...
+    def ontology_snapshot(self, secret: str) -> dict: ...
+    def replace_ontology(self, markdown: str, secret: str, revision: str, progress=None) -> dict: ...
     def ontology_status(self) -> OntologyStatusOut: ...
 
 
@@ -161,13 +163,18 @@ class HttpMcpGateway:
         self.timeout_s = timeout_s
         self.token_provider = token_provider
 
-    async def _call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _call(self, tool: str, args: dict[str, Any], progress=None) -> dict[str, Any]:
         from fastmcp import Client
 
         auth = self.token_provider() if self.token_provider else None
         try:
             async with Client(self.target, auth=auth, timeout=self.timeout_s) as client:
-                result = await client.call_tool(tool, args, raise_on_error=False)
+                async def notify(done, total, message):
+                    if message:
+                        progress(message)
+
+                options = {"progress_handler": notify} if progress else {}
+                result = await client.call_tool(tool, args, raise_on_error=False, **options)
         except Exception as exc:  # connection refused, TLS, 401, timeout
             log.warning("MCP call %s failed: %s", tool, type(exc).__name__)
             raise McpError("The data service is not reachable right now.") from exc
@@ -201,6 +208,13 @@ class HttpMcpGateway:
     def generate_report(self, fmt: Literal["pptx", "pdf"], spec: dict[str, Any],
                         results: list[dict[str, Any]]) -> ReportFileOut:
         return ReportFileOut.model_validate(self._tool(REPORT_TOOLS[fmt], {"spec": spec, "results": results}))
+
+    def replace_ontology(self, markdown: str, secret: str, revision: str, progress=None) -> dict:
+        args = {"markdown": markdown, "secret": secret, "revision": revision}
+        return _run_sync(self._call("replace_ontology", args, progress))
+
+    def ontology_snapshot(self, secret: str) -> dict:
+        return self._tool("ontology_snapshot", {"secret": secret})
 
     def ontology_status(self) -> OntologyStatusOut:
         return OntologyStatusOut.model_validate(self._tool("ontology_status", {}))

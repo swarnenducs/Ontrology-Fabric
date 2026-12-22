@@ -1,3 +1,4 @@
+import { OntologyUpload } from "./components/OntologyUpload";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, ApiError } from "./api";
 import { Composer } from "./components/Composer";
@@ -35,7 +36,9 @@ export function payloadOf(event: string, data: Record<string, unknown>): Payload
   return { blocks, grounding_trace: (data.trace as Payload["grounding_trace"]) ?? null };
 }
 
-export default function App({ api = new ApiClient() }: { api?: ApiClient }) {
+const defaultApi = new ApiClient();
+
+export default function App({ api = defaultApi }: { api?: ApiClient }) {
   const [me, setMe] = useState<MeOut | null>(null);
   const [sessions, setSessions] = useState<SessionOut[]>([]);
   const [query, setQuery] = useState("");
@@ -241,6 +244,9 @@ export default function App({ api = new ApiClient() }: { api?: ApiClient }) {
           {me && <span className="badge">{me.environment === "azure" ? "Fabric" : "Local test data"}</span>}
           {asOf && <span className="muted small">data as of {asOf}</span>}
           <div className="grow" />
+          {me?.features.ontology_upload && (me.environment === "local" || me.roles.includes("Admin")) && (
+            <OntologyUpload api={api} local={me.environment === "local"} disabled={busy} />
+          )}
           {context && (
             <div className="meter" title={`${context.context_tokens.toLocaleString("en-US")} of ${context.budget_tokens.toLocaleString("en-US")} tokens`}>
               <div className="meter-bar"><div style={{ width: `${usage}%` }} /></div>

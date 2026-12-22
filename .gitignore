@@ -50,3 +50,6 @@ eval/reports/
 .idea/
 .DS_Store
 Thumbs.db
+**/data/chroma_ontology_db_live/
+
+/.local-webapp/

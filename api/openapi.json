@@ -1042,12 +1042,17 @@
             "title": "Exports",
             "type": "array"
           },
+          "ontology_upload": {
+            "title": "Ontology Upload",
+            "type": "boolean"
+          },
           "procedures_available": {
             "title": "Procedures Available",
             "type": "boolean"
           }
         },
         "required": [
+          "ontology_upload",
           "procedures_available",
           "exports",
           "data_mode"
@@ -1533,6 +1538,127 @@
           "index_documents"
         ],
         "title": "OntologyOut",
+        "type": "object"
+      },
+      "OntologyUploadIn": {
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "maxLength": 255,
+            "minLength": 4,
+            "pattern": "\\.[mM][dD]$",
+            "title": "Filename",
+            "type": "string"
+          },
+          "markdown": {
+            "maxLength": 1048576,
+            "minLength": 1,
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "markdown"
+        ],
+        "title": "OntologyUploadIn",
+        "type": "object"
+      },
+      "OntologyUploadOut": {
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "updated",
+              "cleanup_pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "version",
+          "documents"
+        ],
+        "title": "OntologyUploadOut",
+        "type": "object"
+      },
+      "OntologyVersionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Documents"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "version",
+          "documents",
+          "uploaded_by",
+          "created_at",
+          "status",
+          "active"
+        ],
+        "title": "OntologyVersionOut",
         "type": "object"
       },
       "PendingQuestion": {
@@ -2637,6 +2763,113 @@
           }
         },
         "summary": "Ontology Reindex",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/ontology/upload": {
+      "post": {
+        "description": "Archive a full Markdown revision in SQL and replace the active Chroma index.",
+        "operationId": "upload_ontology_admin_ontology_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OntologyUploadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyUploadOut"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Ontology",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/ontology/versions": {
+      "get": {
+        "operationId": "ontology_versions_admin_ontology_versions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OntologyVersionOut"
+                  },
+                  "title": "Response Ontology Versions Admin Ontology Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ontology Versions",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/ontology/versions/{number}": {
+      "get": {
+        "operationId": "ontology_source_admin_ontology_versions__number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ontology Source",
         "tags": [
           "admin"
         ]

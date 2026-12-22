@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -35,6 +35,7 @@ _KEY_ID = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 SECRET_SETTING_NAMES: frozenset[str] = frozenset(
     {
         "LLM_API_KEY",
+        "MCP_UPLOAD_SECRET",
         "AZURE_CLIENT_SECRET",
         "JWT_DEV_SECRET",
         "ADMIN_API_KEY_HASHES",
@@ -53,6 +54,8 @@ class AdminKeyHash:
 class Settings(BaseSettings):
     """The API's ``.env`` keys (plan.md §3, §11a)."""
 
+    # Only the combined app subclass overrides this. Never configurable via environment.
+    embedded_mcp: ClassVar[bool] = False
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
@@ -84,6 +87,7 @@ class Settings(BaseSettings):
     AZURE_OPENAI_API_VERSION: str | None = None
 
     # --- MCP server (ontology, retrieval, SQL, Gold data, reports) --------------------
+    MCP_UPLOAD_SECRET: SecretStr | None = Field(None, min_length=32)
     MCP_SERVER_URL: str = "http://127.0.0.1:8001/mcp"
     MCP_TIMEOUT_S: int = Field(120, ge=1, le=3600)  # per tool call (report rendering is the slowest)
     MCP_AUTH_SCOPE: str | None = None  # azure: Entra scope of the MCP server, e.g. api://<mcp-app-id>/.default
@@ -228,9 +232,9 @@ class Settings(BaseSettings):
             p.append("LLM_PROVIDER must be 'azure_openai' when APP_ENV=azure (plan.md §1.1)")
         if not self.LLM_CHAT_MODEL:
             p.append("LLM_CHAT_MODEL (the Azure OpenAI chat deployment) is required when APP_ENV=azure")
-        if not self.MCP_SERVER_URL.startswith("https://"):
+        if not self.embedded_mcp and not self.MCP_SERVER_URL.startswith("https://"):
             p.append("MCP_SERVER_URL must use https when APP_ENV=azure")
-        if not self.MCP_AUTH_SCOPE:
+        if not self.embedded_mcp and not self.MCP_AUTH_SCOPE:
             p.append("MCP_AUTH_SCOPE (Entra scope of the MCP server) is required when APP_ENV=azure")
         if self.JWT_DEV_SECRET is not None:
             # Only RS256 Entra tokens are accepted in azure (JWT-10); a dev secret must not exist there.

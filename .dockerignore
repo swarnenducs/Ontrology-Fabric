@@ -16,3 +16,5 @@ agent-transcripts
 terminals
 *.md
 !docs/DEPLOY_AZURE.md
+
+**/data/chroma_ontology_db_live/

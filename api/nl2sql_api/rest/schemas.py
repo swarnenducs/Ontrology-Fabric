@@ -40,7 +40,31 @@ class DevTokenOut(_Out):
 
 
 # ------------------------------------------------------------------------------------ me
+class OntologyUploadIn(_In):
+    filename: str = Field(min_length=4, max_length=255, pattern=r"\.[mM][dD]$")
+    markdown: str = Field(min_length=1, max_length=1048576)
+
+
+class OntologyVersionOut(_Out):
+    id: int
+    filename: str
+    version: str | None
+    documents: int | None
+    uploaded_by: str
+    created_at: datetime
+    status: str
+    active: bool
+
+
+class OntologyUploadOut(_Out):
+    id: int
+    status: Literal["updated", "cleanup_pending"]
+    version: str
+    documents: int
+
+
 class Features(_Out):
+    ontology_upload: bool
     procedures_available: bool  # documented stored procedures run only against Fabric (azure)
     exports: list[str]
     data_mode: Literal["local_mirror", "fabric"]
