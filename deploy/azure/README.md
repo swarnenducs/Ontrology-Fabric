@@ -8,7 +8,7 @@ Use a Linux Python 3.12 App Service with one instance, HTTPS only, persistent /h
 
 Enable the system-assigned managed identity. Grant it read access to Fabric, read/write access to the Azure SQL context database and Azure OpenAI inference access. Confirm network access to all three, Entra signing keys, the tokenizer vocabulary and the Python package registry during builds.
 
-Configure App Service Authentication with Microsoft Entra ID, require sign-in, enable the token store, and request a delegated access token for your API scope. Use a v2 access token with the configured tenant and audience. The app verifies the JWT from the Authorization header or the injected X-MS-TOKEN-AAD-ACCESS-TOKEN header. Assign the Admin app role to upload administrators. Never set JWT_DEV_SECRET in Azure.
+For default authentication, configure App Service Authentication with Microsoft Entra ID, require sign-in, enable the token store, and request a delegated access token for your API scope. Use a v2 access token with the configured tenant and audience. The app verifies the JWT from the Authorization header or the injected X-MS-TOKEN-AAD-ACCESS-TOKEN header. Assign the Admin app role to upload administrators. Never set JWT_DEV_SECRET in Azure.
 
 ## App settings
 
@@ -39,6 +39,26 @@ AZURE_OPENAI_API_VERSION=<supported-api-version>
 Leave WEBSITE_RUN_FROM_PACKAGE unset for remote builds. Set the startup command to `bash startup.sh`. No MCP_SERVER_URL or MCP_AUTH_SCOPE is needed. Use the original admin key in the upload dialog, never its digest or MCP_UPLOAD_SECRET.
 
 Apply the bundled Alembic migrations to the context database through revision 0005 before startup. Alternatively, for an authorized initial migration with schema privileges, set RUN_MIGRATIONS=1 temporarily. Remove it and revoke unnecessary privileges after migration. Startup otherwise checks the schema without modifying it.
+
+## Agentic-API compatible single-user mode
+
+Use the settings below in place of the default user authentication settings. Keep HTTPS, inbound network restrictions, managed identity for data services and MCP_UPLOAD_SECRET. With managed identity, ENTRA_TENANT_ID, API_AUDIENCE and ADMIN_API_KEY_HASHES can be omitted. The browser does not need Entra sign-in. App Service Easy Auth will still prompt if configured to require login.
+
+```ini
+AUTH_MODE=single_user
+DEFAULT_USER_ID=default_user
+ADMIN_API_KEY=<Key Vault reference to a random access key>
+ADMIN_JWT_SECRET=<Key Vault reference to a different secret generated with openssl rand -hex 32>
+ADMIN_TOKEN_TTL_SECONDS=28800
+```
+
+Azure requires both secrets. Keep the signing key separate from the key given to the operator. For intentional interoperability with a trusted Agentic-API deployment, both backends must use the same ADMIN_JWT_SECRET. This grants reciprocal admin access to holders of either application's JWTs. Otherwise generate a unique secret per app.
+
+1. Call `POST /api/v1/admin/token` with JSON `{"user_id":"EMP001","secret":"<admin API key>"}`. The legacy `X-Admin-Api-Key` header or `admin_key` body field remains supported. Send only one credential. An optional `ttl_seconds` accepts 60 to 604800 seconds. GET accepts a header key and optional TTL query parameter. Never put the key in the URL.
+2. Use the response's `access_token` as `Authorization: Bearer <token>` or `X-Admin-Api-Key: <token>`. A static key alone cannot access protected routes. The same token grants access to chat and administrative APIs.
+3. The server verifies HS256, issuer `ipp_agentic_api`, audience `ipp-admin`, subject `admin`, type `admin_access`, timestamps and token ID. The session popup sends an optional `user_id` in the POST body. The JWT binds the selected history owner for the session. Tokens without this claim use DEFAULT_USER_ID. Changing a request header cannot switch owners. These are self-selected profiles. Anyone with the shared key can choose any profile and administer the app. Use Entra sign-in for verified individual access.
+
+The combined local launcher requires AUTH_MODE=single_user, ADMIN_API_KEY and ADMIN_JWT_SECRET in `api/.env` or the process environment. A standalone local single-user API without ADMIN_API_KEY permits keyless admin token issuance. Bind that configuration to loopback only. The default multi-user deployment still uses Entra and the original admin checks.
 
 ## Deploy
 

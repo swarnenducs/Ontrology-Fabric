@@ -34,6 +34,7 @@ from nl2sql_api.config import Settings
 from nl2sql_api.db.session_models import ApiAuditLog
 from nl2sql_api.rest import routes_admin, routes_v1
 from nl2sql_api.rest.auth import ADMIN_KEY_HEADER, JwksCache, JwtVerifier, RateLimiter, issue_dev_token
+from nl2sql_api.rest.admin_jwt import register_token_routes
 from nl2sql_api.rest.deps import docs_access
 from nl2sql_api.rest.errors import (
     ApiError,
@@ -182,6 +183,11 @@ def create_app(settings: Settings, services: Services | None = None, *, jwks: Jw
         if request.app.state.services.admin.ready():
             return StatusOut(status="ready")
         return error_response(request, 503, "not_ready", "The service is not ready.")
+
+    if settings.single_user:
+        register_token_routes(app, settings)
+        app.include_router(routes_v1.router, prefix="/api")
+        app.include_router(routes_admin.router, prefix="/api/v1")
 
     if settings.dev_token_route_enabled:  # JWT-13: the route does not exist in azure
         @app.post("/auth/dev-token", response_model=DevTokenOut, tags=["auth"])

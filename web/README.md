@@ -18,9 +18,13 @@ npm run dev          # http://127.0.0.1:5173
 The dev server forwards `/v1`, `/auth`, `/health` and `/ready` to the API, so the browser sees one origin and
 the API needs no CORS setting. To use another API, set `NL2SQL_API_URL` (see `.env.example`).
 
-Sign-in: against a **local** API the app asks `POST /auth/dev-token` for a token for `VITE_DEV_USER`
-(default `local-dev`). Against **Azure**, serve the built app behind the same App Service sign-in (Easy Auth)
-as the API; the dev-token call then fails quietly and the platform signs the requests.
+## Single-user access
+
+Run `python scripts/run_webapp_local.py` from the repository root to serve the combined ZIP on loopback. It reads authentication settings from `api/.env` at startup. Set `AUTH_MODE=single_user`, `DEFAULT_USER_ID=local-dev`, `ADMIN_API_KEY`, `ADMIN_JWT_SECRET` and `ADMIN_TOKEN_TTL_SECONDS=28800`. Generate each key separately with `openssl rand -hex 32`. Restart after editing. Enter `local-dev` to see existing local history. Refresh open tabs after restarting. Use `ADMIN_API_KEY` for the key prompt. Keep `ADMIN_JWT_SECRET` on the server.
+
+With `AUTH_MODE=single_user`, React calls `POST /api/v1/admin/token`. If a key is required, enter it once. The browser sends the key only to the token endpoint, clears the input and holds the returned JWT in memory. The same JWT works for chat, revision history and ontology uploads. Reloading or expiration requires the key again. The default lifetime is eight hours. The browser sends the selected ID as `user_id` during token issuance. All chats opened in that session use the signed ID. Select **Switch user** to clear the in-memory token and reopen the prompt. Each ID has separate chat history, but anyone with the shared key can select any ID and has admin access. Use only for trusted operators. See the [deployment requirements](../deploy/azure/README.md).
+
+With default authentication the local API uses `/auth/dev-token` and Azure uses App Service sign-in.
 
 ## Other commands
 
@@ -46,10 +50,10 @@ npm run build        # static files in dist/ (serve them from the same origin as
 Use the real REST API and MCP server. The standalone dummy API does not write to Chroma.
 
 1. Set the same random `MCP_UPLOAD_SECRET` (at least 32 characters) in the API and MCP server environments. Generate it with `openssl rand -hex 32`. Keep it server-side.
-2. Generate a separate admin key. Configure its SHA-256 digest in the API's `ADMIN_API_KEY_HASHES` as `ops:<hex digest>`. To compute the digest use `printf %s "$ADMIN_KEY" | shasum -a 256`. Preserve any existing entries. Keep the original key for the dialog.
+2. In single-user mode configure `ADMIN_API_KEY` and a separate `ADMIN_JWT_SECRET`. For default authentication, generate a separate admin key. Configure its SHA-256 digest in the API's `ADMIN_API_KEY_HASHES` as `ops:<hex digest>`. To compute the digest use `printf %s "$ADMIN_KEY" | shasum -a 256`. Preserve any existing entries. Keep the original key for the dialog.
 3. Configure MCP's embedding credentials for the provider and model used by the seed index. The provider receives ontology text and may charge for embeddings. Run one MCP server with a writable persistent volume beside `CHROMA_PATH`. Restart MCP and the API after configuration changes.
-4. Run the web app against port 8000. Select **Upload ontology** in the top bar. Local development requests a separate Admin token for the upload. In Azure the signed-in identity needs the Admin role. Both require the admin key.
-5. Select a UTF-8 Markdown file up to 1 MiB containing exactly one fenced `yaml` block with the complete ontology. Use the example under `mcp_server/ontology/` as a template. Enter the admin key and select **Replace embeddings**. Start a new conversation to avoid carrying over previous chat context.
+4. Run the web app against port 8000. Select **Upload ontology** in the top bar. In default auth mode local development requests a separate Admin token for the upload. In Azure the signed-in identity needs the Admin role. Both require the admin key.
+5. Select a UTF-8 Markdown file up to 1 MiB containing exactly one fenced `yaml` block with the complete ontology. Use the example under `mcp_server/ontology/` as a template. Enter the admin key if prompted and select **Replace embeddings**. Start a new conversation to avoid carrying over previous chat context.
 
 The browser sends JSON with `filename` and `markdown` to `POST /admin/ontology/upload`. The server validates against the existing overlays, integrity rules and waivers. It builds a new collection, verifies its fingerprint and count, switches the active ontology, then deletes the previous live collection. A failed validation or build leaves the previous version active. If a request times out, check `GET /admin/ontology/integrity` before retrying. A cleanup warning means the new version is active and MCP will retry deletion at restart.
 

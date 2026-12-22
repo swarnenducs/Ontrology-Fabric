@@ -38,6 +38,8 @@ SECRET_SETTING_NAMES: frozenset[str] = frozenset(
         "MCP_UPLOAD_SECRET",
         "AZURE_CLIENT_SECRET",
         "JWT_DEV_SECRET",
+        "ADMIN_API_KEY",
+        "ADMIN_JWT_SECRET",
         "ADMIN_API_KEY_HASHES",
     }
 )
@@ -114,6 +116,11 @@ class Settings(BaseSettings):
     EVAL_QUESTIONS_PATH: Path | None = None
 
     # --- API auth (plan.md §11a) -----------------------------------------------------
+    AUTH_MODE: Literal["default", "single_user"] = "default"
+    DEFAULT_USER_ID: str = Field("default_user", pattern=r"^[A-Za-z0-9_.@-]{1,128}$")
+    ADMIN_API_KEY: SecretStr | None = None
+    ADMIN_JWT_SECRET: SecretStr | None = None
+    ADMIN_TOKEN_TTL_SECONDS: int = Field(28800, ge=60, le=604800)
     JWT_DEV_SECRET: SecretStr | None = None  # local only; HS256
     JWT_LOCAL_ISSUER: str = "urn:fabric-gold-nl2sql:local-dev"
     JWT_LEEWAY_S: int = Field(60, ge=0, le=300)
@@ -197,11 +204,22 @@ class Settings(BaseSettings):
         problems: list[str] = []
         self._parse_admin_key_hashes(problems)
 
-        if self.APP_ENV == "local":
+        if self.single_user:
+            key = self.ADMIN_API_KEY.get_secret_value().strip() if self.ADMIN_API_KEY else ""
+            signing = self.ADMIN_JWT_SECRET.get_secret_value().strip() if self.ADMIN_JWT_SECRET else ""
+            if self.is_azure and not key:
+                problems.append("ADMIN_API_KEY is required in Azure single_user mode")
+            if (self.is_azure or self.ADMIN_JWT_SECRET) and len(signing.encode()) < 32:
+                problems.append("ADMIN_JWT_SECRET requires at least 32 random bytes")
+            if signing and signing == key:
+                problems.append("Use a separate ADMIN_JWT_SECRET and ADMIN_API_KEY")
+            if self.ADMIN_API_KEY_HASHES and not key:
+                problems.append("Set ADMIN_API_KEY for single_user mode instead of ADMIN_API_KEY_HASHES")
+        if self.APP_ENV == "local" and not self.single_user:
             secret = self.JWT_DEV_SECRET.get_secret_value() if self.JWT_DEV_SECRET else ""
             if len(secret) < 32:
                 problems.append("JWT_DEV_SECRET must be set to at least 32 characters when APP_ENV=local")
-        else:
+        elif self.is_azure:
             problems.extend(self._azure_problems())
 
         if self.LLM_PROVIDER == "azure_openai":
@@ -221,8 +239,8 @@ class Settings(BaseSettings):
             "CONTEXT_SQL_SERVER",
             "CONTEXT_SQL_DATABASE",
             "CONTEXT_SQL_AUTH",
-            "ENTRA_TENANT_ID",
-            "ADMIN_API_KEY_HASHES",
+            *(("ENTRA_TENANT_ID",) if not self.single_user or self.CONTEXT_SQL_AUTH == "service_principal" else ()),
+            *(("ADMIN_API_KEY_HASHES",) if not self.single_user else ()),
         )
         for name in required:
             if not getattr(self, name):
@@ -237,7 +255,7 @@ class Settings(BaseSettings):
         if not self.embedded_mcp and not self.MCP_AUTH_SCOPE:
             p.append("MCP_AUTH_SCOPE (Entra scope of the MCP server) is required when APP_ENV=azure")
         if self.JWT_DEV_SECRET is not None:
-            # Only RS256 Entra tokens are accepted in azure (JWT-10); a dev secret must not exist there.
+            # Development signing keys never belong in Azure.
             p.append("JWT_DEV_SECRET must not be set when APP_ENV=azure")
         if not self.API_AUDIENCE:
             p.append("API_AUDIENCE is required when APP_ENV=azure")
@@ -290,9 +308,13 @@ class Settings(BaseSettings):
         return self.APP_ENV
 
     @property
+    def single_user(self) -> bool:
+        return self.AUTH_MODE == "single_user"
+
+    @property
     def dev_token_route_enabled(self) -> bool:
         """``POST /auth/dev-token`` exists only in local (plan.md §11a, JWT-13)."""
-        return self.APP_ENV == "local"
+        return self.is_local and not self.single_user
 
     @property
     def docs_public(self) -> bool:
@@ -301,7 +323,7 @@ class Settings(BaseSettings):
 
     @property
     def accepted_jwt_algorithms(self) -> tuple[str, ...]:
-        return ("HS256",) if self.APP_ENV == "local" else ("RS256",)
+        return ("HS256",) if self.is_local or self.single_user else ("RS256",)
 
     @property
     def compact_at_tokens(self) -> int:

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ApiClient, type OntologyRevision } from "../api";
+import { ApiClient, ApiError, type OntologyRevision } from "../api";
 
 const stages = [
   ["upload", "Upload Markdown"],
@@ -13,7 +13,9 @@ const stages = [
   ["finalize", "Confirm SQL revision"],
 ] as const;
 
-export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local: boolean; disabled: boolean }) {
+export function OntologyUpload({ api, local, disabled, onAuthError }: {
+  api: ApiClient; local: boolean; disabled: boolean; onAuthError?: (error: ApiError) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
@@ -25,8 +27,8 @@ export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local
   const adminKey = useRef<HTMLInputElement>(null);
 
   async function viewHistory(id?: number) {
-    const key = adminKey.current?.value.trim();
-    if (!key) {
+    const key = adminKey.current?.value.trim() ?? "";
+    if (!api.singleUser && !key) {
       adminKey.current?.reportValidity();
       return;
     }
@@ -37,6 +39,7 @@ export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local
       if (id) await api.downloadOntology(id, key, local);
       else setHistory(await api.ontologyVersions(key, local));
     } catch (err) {
+      if (err instanceof ApiError && err.code === "admin_key_required") onAuthError?.(err);
       setError(err instanceof Error ? err.message : "Could not load revision history.");
     } finally {
       setBusy(false);
@@ -62,9 +65,8 @@ export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local
         e.preventDefault();
         if (!file || busy) return;
         const form = e.currentTarget;
-        const key = form.elements.namedItem("key") as HTMLInputElement;
-        const credential = key.value.trim();
-        key.value = "";
+        const credential = adminKey.current?.value.trim() ?? "";
+        if (adminKey.current) adminKey.current.value = "";
         setHistory([]);
         setStage("upload");
         setResult("");
@@ -79,6 +81,7 @@ export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local
           form.reset();
           setFile(undefined);
         } catch (err) {
+          if (err instanceof ApiError && err.code === "admin_key_required") onAuthError?.(err);
           setError(err instanceof Error ? err.message : "Unable to confirm the update.");
         } finally {
           setBusy(false);
@@ -96,7 +99,7 @@ export function OntologyUpload({ api, local, disabled }: { api: ApiClient; local
             setFile(invalid ? undefined : next);
           }} />
         </label>
-        <label>Admin API key<input ref={adminKey} className="search" name="key" type="password" autoComplete="off" required disabled={busy} /></label>
+        {!api.singleUser && <label>Admin API key<input ref={adminKey} className="search" name="key" type="password" autoComplete="off" required disabled={busy} /></label>}
         <button type="button" className="link" disabled={busy} onClick={() => void viewHistory()}>View revision history</button>
         {history.length > 0 && <section className="revisions" aria-label="Ontology revisions">
           {history.map(row => <article key={row.id}>

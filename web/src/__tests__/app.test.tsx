@@ -113,3 +113,23 @@ describe("App", () => {
     );
   });
 });
+
+it("unlocks the combined UI with an API key and reuses the JWT for uploads", async () => {
+  const api = new ApiClient("ignored", async (path, init) => {
+    const headers = new Headers(init?.headers);
+    if (path === "/api/v1/admin/token") return JSON.parse(String(init?.body ?? "{}")).secret === "sample"
+      ? json({ access_token: "signed", expires_in: 28800 })
+      : json({ error: { code: "admin_key_required" } }, 401);
+    expect(headers.get("Authorization")).toBe("Bearer signed");
+    return path === "/v1/me"
+      ? json({ user_id: "local-dev", roles: ["Admin"], environment: "local", features: { ontology_upload: true } })
+      : json({ items: [] });
+  });
+  render(<App api={api} />);
+  expect(await screen.findByRole("dialog", { name: "Start your session" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("User ID"), { target: { value: "local-dev" } });
+  fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "sample" } });
+  fireEvent.click(screen.getByText("Continue"));
+  expect(await screen.findByText("Upload ontology")).toBeTruthy();
+  expect(screen.queryByLabelText("Admin API key")).toBeNull();
+});

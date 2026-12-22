@@ -1,0 +1,1692 @@
+{
+  "info": {
+    "name": "Fabric Gold Assistant",
+    "_postman_id": "edc939fc-6ce3-4b38-afc0-b86bd56e867e",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use the supplied local environment. Run folder 01 first. Run other requests individually. Do not run the whole collection against production."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "01 - Start here",
+      "description": "Checks availability and signs in for the chosen user ID. Does not create a conversation.",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "header": [],
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Readiness",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/ready",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ready"
+              ]
+            },
+            "header": [],
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get JWT for user ID",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "token"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Set admin_key and user_id in the selected environment. Run again after changing IDs or when the token expires.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"secret\": \"{{admin_key}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "[\"access_token\",\"session_id\",\"request_id\",\"file_id\",\"last_event\"].forEach(k => pm.environment.set(k,\"\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const res = pm.response.json();",
+                  "pm.test(\"JWT received\", () => pm.expect(res.access_token).to.be.a(\"string\").and.not.empty);",
+                  "pm.environment.set(\"access_token\", res.access_token);",
+                  "pm.environment.set(\"expires_at\", res.expires_at);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check current user",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "me"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "pm.test(\"Selected user owns this token\", () => pm.expect(pm.response.json().user_id).to.eql(pm.environment.get(\"user_id\")));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my sessions",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Copy an existing session_id into the environment or create a new conversation."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "pm.test(\"Session list\", () => pm.expect(pm.response.json().items).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Conversations",
+      "description": "",
+      "item": [
+        {
+          "name": "Create a session",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{session_title}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"session_id\",pm.response.json().session_id);",
+                  "[\"request_id\",\"file_id\"].forEach(k=>pm.environment.set(k,\"\"));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Session details",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search sessions",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions?q={{search}}&page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "{{search}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Messages and pending clarification",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/messages",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "messages"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const turn=pm.response.json().messages.slice().reverse().find(m=>m.request_id);",
+                  "if(turn) pm.environment.set(\"request_id\",turn.request_id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Session context",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/context",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "context"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Chat and streaming",
+      "description": "Chat requests may invoke a paid model. Run Resume only after a clarification.",
+      "item": [
+        {
+          "name": "Ask a question",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/messages",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "messages"
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Edit question in the environment. The pre-request script safely serializes it to JSON. Inspect the event stream in the response.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{chat_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"chat_body\",JSON.stringify({text:pm.environment.get(\"question\")}));",
+                  "pm.environment.set(\"last_event\",\"\");",
+                  "pm.environment.set(\"request_id\",\"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const frames=pm.response.text().split(/\\r?\\n\\r?\\n/);",
+                  "const events=[];",
+                  "for (const frame of frames) {",
+                  " const name=frame.match(/^event:\\s*(\\S+)/m), raw=frame.match(/^data: *(.+)$/m);",
+                  " if(!name || !raw) continue;",
+                  " const data=JSON.parse(raw[1]); events.push(name[1]);",
+                  " if(data.request_id) pm.environment.set(\"request_id\", data.request_id);",
+                  " if(![\"progress\",\"done\"].includes(name[1])) pm.environment.set(\"last_event\",name[1]);",
+                  " if(name[1]===\"complete\" && data.id) pm.environment.set(\"revision_id\",String(data.id));",
+                  "}",
+                  "pm.test(\"Stream completed successfully\",()=>{pm.expect(events).to.include(\"done\");pm.expect(events).not.to.include(\"error\");});",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resume after clarification",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/resume",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "resume"
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Edit answer in the environment. The pre-request script safely serializes it to JSON. Inspect the event stream in the response.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{chat_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"chat_body\",JSON.stringify({answer:pm.environment.get(\"answer\")}));",
+                  "pm.environment.set(\"last_event\",\"\");",
+                  "pm.environment.set(\"request_id\",\"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const frames=pm.response.text().split(/\\r?\\n\\r?\\n/);",
+                  "const events=[];",
+                  "for (const frame of frames) {",
+                  " const name=frame.match(/^event:\\s*(\\S+)/m), raw=frame.match(/^data: *(.+)$/m);",
+                  " if(!name || !raw) continue;",
+                  " const data=JSON.parse(raw[1]); events.push(name[1]);",
+                  " if(data.request_id) pm.environment.set(\"request_id\", data.request_id);",
+                  " if(![\"progress\",\"done\"].includes(name[1])) pm.environment.set(\"last_event\",name[1]);",
+                  " if(name[1]===\"complete\" && data.id) pm.environment.set(\"revision_id\",String(data.id));",
+                  "}",
+                  "pm.test(\"Stream completed successfully\",()=>{pm.expect(events).to.include(\"done\");pm.expect(events).not.to.include(\"error\");});",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stop running turn",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/stop",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "stop"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to stop to authorize this request once. "
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"stop\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to stop first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Turn details",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/turns/{{request_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "turns",
+                "{{request_id}}"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit helpful feedback",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/feedback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "feedback"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Set confirm_action to feedback to authorize this request once. ",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request_id\": \"{{request_id}}\",\n  \"rating\": 1,\n  \"comment\": \"Helpful\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"feedback\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to feedback first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "End and summarize session",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/end",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "end"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to end to authorize this request once. "
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"end\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to end first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 - Results and exports",
+      "description": "Requires a completed turn with tabular results. Use Send and Download for files.",
+      "item": [
+        {
+          "name": "Result rows",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/results/{{request_id}}?page=1&page_size=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "results",
+                "{{request_id}}"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "50"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download CSV",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/results/{{request_id}}/download?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "results",
+                "{{request_id}}",
+                "download"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download XLSX",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/results/{{request_id}}/download?format=xlsx",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "results",
+                "{{request_id}}",
+                "download"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "xlsx"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create PDF export",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/exports",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "exports"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"format\": \"pdf\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"file_id\",pm.response.json().files[0].file_id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create PPTX export",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}/exports",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}",
+                "exports"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"format\": \"pptx\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"file_id\",pm.response.json().files[0].file_id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download latest export",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/v1/exports/{{file_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "exports",
+                "{{file_id}}"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 - Ontology",
+      "description": "Revision history is in SQL. Upload replaces the shared live index.",
+      "item": [
+        {
+          "name": "Integrity and index count",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/ontology/integrity",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "ontology",
+                "integrity"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "pm.test(\"Ontology loaded\",()=>pm.expect(pm.response.json().status).to.eql(\"ok\"));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List revisions and select active",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/ontology/versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "ontology",
+                "versions"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const active=pm.response.json().find(v=>v.active); if(active) pm.environment.set(\"revision_id\",String(active.id));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download revision Markdown",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/ontology/versions/{{revision_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "ontology",
+                "versions",
+                "{{revision_id}}"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check reindex status",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/admin/ontology/reindex",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "ontology",
+                "reindex"
+              ]
+            },
+            "header": [],
+            "description": "Reports index state only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload Markdown with live progress",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/admin/ontology/upload",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "ontology",
+                "upload"
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Set confirm_action to replace to authorize this request once. Paste the entire Markdown document in ontology_markdown, including its fenced YAML block. The script serializes line breaks. This replaces the active ontology for everyone.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{upload_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"replace\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to replace first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");",
+                  "const markdown=pm.environment.get(\"ontology_markdown\");",
+                  "if(!markdown || !markdown.trim()) throw Error(\"Provide ontology_markdown\");",
+                  "pm.variables.set(\"upload_body\", JSON.stringify({filename:pm.environment.get(\"ontology_filename\"),markdown}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const frames=pm.response.text().split(/\\r?\\n\\r?\\n/);",
+                  "const events=[];",
+                  "for (const frame of frames) {",
+                  " const name=frame.match(/^event:\\s*(\\S+)/m), raw=frame.match(/^data: *(.+)$/m);",
+                  " if(!name || !raw) continue;",
+                  " const data=JSON.parse(raw[1]); events.push(name[1]);",
+                  " if(data.request_id) pm.environment.set(\"request_id\", data.request_id);",
+                  " if(![\"progress\",\"done\"].includes(name[1])) pm.environment.set(\"last_event\",name[1]);",
+                  " if(name[1]===\"complete\" && data.id) pm.environment.set(\"revision_id\",String(data.id));",
+                  "}",
+                  "pm.test(\"Stream completed successfully\",()=>{pm.expect(events).to.include(\"complete\");pm.expect(events).not.to.include(\"error\");});",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 - Administration",
+      "description": "",
+      "item": [
+        {
+          "name": "Deep health",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/health/deep",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "health",
+                "deep"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Configuration",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/config",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "config"
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ontology backlog",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/backlog?status=open&limit=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "backlog"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Feedback",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/feedback?limit=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "feedback"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Session metadata",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/admin/sessions?limit=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "sessions"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "header": [],
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Triage backlog item",
+          "request": {
+            "method": "PATCH",
+            "url": {
+              "raw": "{{base_url}}/admin/backlog/{{item_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "backlog",
+                "{{item_id}}"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Set confirm_action to triage to authorize this request once. ",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"accepted\",\n  \"note\": \"Reviewed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"triage\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to triage first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retry summaries",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/admin/summaries/retry",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "summaries",
+                "retry"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to retry to authorize this request once. "
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"retry\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to retry first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Run evaluation",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/admin/eval/run",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "eval",
+                "run"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to eval to authorize this request once. Requires the optional evaluation runner. The combined ZIP returns 503 when it is disabled."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"eval\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to eval first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 - Destructive operations",
+      "description": "Use only on intended test data.",
+      "item": [
+        {
+          "name": "Delete selected session",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/v1/sessions/{{session_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "sessions",
+                "{{session_id}}"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to delete to authorize this request once. "
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"delete\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to delete first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "[\"session_id\",\"request_id\",\"file_id\"].forEach(k=>pm.environment.set(k,\"\"));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Purge expired records",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/admin/retention/purge",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "retention",
+                "purge"
+              ]
+            },
+            "header": [],
+            "description": "Set confirm_action to purge to authorize this request once. "
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"purge\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to purge first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 - Alternative token",
+      "description": "Optional GET uses DEFAULT_USER_ID instead of the ID from the popup.",
+      "item": [
+        {
+          "name": "GET token for default owner",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/token?ttl_seconds=28800",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "token"
+              ],
+              "query": [
+                {
+                  "key": "ttl_seconds",
+                  "value": "28800"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "X-Admin-Api-Key",
+                "value": "{{admin_key}}"
+              }
+            ],
+            "description": "Set confirm_action to default_owner to authorize this request once. ",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"confirm_action\") !== \"default_owner\") {",
+                  "  console.warn(\"Skipped. Set confirm_action to default_owner first.\");",
+                  "  pm.execution.skipRequest();",
+                  "}",
+                  "pm.environment.set(\"confirm_action\", \"\");",
+                  "[\"access_token\",\"session_id\",\"request_id\",\"file_id\",\"last_event\"].forEach(k => pm.environment.set(k,\"\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "const res = pm.response.json();",
+                  "pm.test(\"JWT received\", () => pm.expect(res.access_token).to.be.a(\"string\").and.not.empty);",
+                  "pm.environment.set(\"access_token\", res.access_token);",
+                  "pm.environment.set(\"expires_at\", res.expires_at);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

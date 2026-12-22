@@ -51,6 +51,11 @@ const FRIENDLY: Record<number, string> = {
  */
 export class ApiClient {
   private token: string | null = null;
+  private owner = "";
+  get sessionOwner() { return this.owner; }
+  private mode?: "single" | "dev" | "entra";
+  private pendingToken?: Promise<string | null>;
+  get singleUser() { return this.mode === "single"; }
   private expiresAt = 0;
 
   constructor(
@@ -67,16 +72,56 @@ export class ApiClient {
   }
 
   private async ensureToken(): Promise<string | null> {
-    if (this.token && Date.now() < this.expiresAt - 60_000) return this.token;
+    if (this.mode === "entra") return null;
+    if (this.token && Date.now() < this.expiresAt) return this.token;
+    this.pendingToken ??= this.acquireToken().finally(() => { this.pendingToken = undefined; });
+    return this.pendingToken;
+  }
+
+  async unlock(key: string, userId: string) {
+    const r = await this.fetcher("/api/v1/admin/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: userId, secret: key }),
+    });
+    if (!r.ok) return this.fail(r);
+    this.mode = "single";
+    await this.cacheToken(r);
+    this.owner = userId;
+  }
+
+  private async acquireToken(): Promise<string | null> {
+    if (!this.mode || this.singleUser) {
+      const response = await this.fetcher("/api/v1/admin/token", {
+        method: "POST",
+        ...(this.owner ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: this.owner }) } : {}),
+      });
+      if (response.ok) {
+        this.mode = "single";
+        if (!this.owner) throw new ApiError(0, "user_id_required", "Enter your user ID.");
+        return this.cacheToken(response);
+      }
+      if (response.status === 401) this.mode = "single";
+      if (this.singleUser || ![404, 405].includes(response.status)) return this.fail(response);
+    }
     const r = await this.fetcher("/auth/dev-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user_id: this.user }),
     });
-    if (!r.ok) return null; // not a local API: Easy Auth signs the requests
+    if (!r.ok) {
+      if (![404, 405].includes(r.status)) return this.fail(r);
+      this.mode = "entra";
+      return null;
+    }
+    this.mode = "dev";
+    return this.cacheToken(r);
+  }
+
+  private async cacheToken(r: Response): Promise<string> {
     const body = (await r.json()) as { access_token: string; expires_in: number };
     this.token = body.access_token;
-    this.expiresAt = Date.now() + body.expires_in * 1000;
+    this.expiresAt = Date.now() + body.expires_in * 1000 - Math.min(30000, body.expires_in * 100);
     return this.token;
   }
 
@@ -90,11 +135,15 @@ export class ApiClient {
     } catch {
       /* not JSON */
     }
-    if (r.status === 401) this.token = null;
+    if (r.status === 401) {
+      this.token = null;
+      if (this.singleUser) throw new ApiError(401, "admin_key_required", "Enter a valid API key to continue.");
+    }
     throw new ApiError(r.status, code, message);
   }
 
   private async adminHeaders(key: string, local: boolean) {
+    if (this.singleUser) return this.headers(true);
     const headers: Record<string, string> = { "Content-Type": "application/json", "X-Admin-API-Key": key };
     if (local) {
       const token = await this.fetcher("/auth/dev-token", {
@@ -174,7 +223,8 @@ export class ApiClient {
         headers: await this.headers(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(0, "unreachable", "The service is not reachable right now. Please try again in a moment.");
     }
     if (!r.ok) return this.fail(r);
@@ -205,7 +255,8 @@ export class ApiClient {
         body: JSON.stringify(body),
         signal,
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(0, "unreachable", "The service is not reachable right now. Please try again in a moment.");
     }
     if (!r.ok || !r.body) return this.fail(r);
@@ -233,7 +284,8 @@ export class ApiClient {
     let r: Response;
     try {
       r = await this.fetcher(url, { headers: await this.headers() });
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(0, "unreachable", "The service is not reachable right now. Please try again in a moment.");
     }
     if (!r.ok) return this.fail(r);

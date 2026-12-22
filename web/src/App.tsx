@@ -39,6 +39,7 @@ export function payloadOf(event: string, data: Record<string, unknown>): Payload
 const defaultApi = new ApiClient();
 
 export default function App({ api = defaultApi }: { api?: ApiClient }) {
+  const [locked, setLocked] = useState<"key" | "id" | null>(null);
   const [me, setMe] = useState<MeOut | null>(null);
   const [sessions, setSessions] = useState<SessionOut[]>([]);
   const [query, setQuery] = useState("");
@@ -60,6 +61,12 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
   const stopping = useRef<Promise<unknown> | null>(null);
 
   const report = useCallback((e: unknown) => {
+    if (e instanceof ApiError && ["admin_key_required", "user_id_required"].includes(e.code)) {
+      setLocked(previous => {
+        return e.code === "admin_key_required" ? "key" : previous ?? "id";
+      });
+      return;
+    }
     setProblem(e instanceof ApiError ? e.message : "Something went wrong in the app. Please try again.");
   }, []);
 
@@ -73,9 +80,10 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
   }, [api, report]);
 
   useEffect(() => {
+    if (!me || locked) return;
     const t = setTimeout(() => void refreshSessions(query), 250);
     return () => clearTimeout(t);
-  }, [query, refreshSessions]);
+  }, [query, refreshSessions, me, locked]);
 
   useEffect(() => {
     // Braces matter: newer browsers return a Promise from scrollIntoView, and an effect may only return a clean-up.
@@ -230,6 +238,51 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
   const asOf = useMemo(() => [...items].reverse().find((i) => i.payload?.grounding_trace?.as_of)?.payload?.grounding_trace?.as_of, [items]);
   const usage = context ? Math.min(100, Math.round((100 * context.context_tokens) / Math.max(1, context.budget_tokens))) : 0;
 
+  if (locked) return (
+    <div className="access-backdrop">
+    <section className="access-panel" role="dialog" aria-modal="true" aria-labelledby="session-title">
+      <span className="badge">Gold Layer Assistant</span>
+      <h1 id="session-title">Start your session</h1>
+      <p>Use the same ID each time to find your previous conversations.</p>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        const fields = new FormData(e.currentTarget);
+        const userId = String(fields.get("userId") ?? "").trim();
+        if (!/^[A-Za-z0-9_.@-]{1,128}$/.test(userId)) {
+          setProblem("Enter a user ID using letters, numbers, dots, hyphens, @ or underscores.");
+          return;
+        }
+        const input = e.currentTarget.elements.namedItem("apiKey") as HTMLInputElement | null;
+        const key = input?.value.trim() ?? "";
+        if (input) input.value = "";
+        setBusy(true);
+        setProblem(null);
+        try {
+          await api.unlock(key, userId);
+          const identity = await api.me();
+          if (identity.user_id !== userId) {
+            setProblem("The server could not confirm your user ID. Please refresh and try again.");
+            return;
+          }
+          setMe(identity);
+          setLocked(null);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "admin_key_required") setProblem(err.message);
+          else report(err);
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label>User ID<input className="search" name="userId" autoFocus required maxLength={128}
+          defaultValue={api.sessionOwner} readOnly={!!api.sessionOwner} placeholder="e.g. EMP001" /></label>
+        {locked === "key" && <label>API key<input className="search" type="password" name="apiKey" required autoComplete="off" /></label>}
+        {problem && <p role="alert">{problem}</p>}
+        <button className="btn primary" disabled={busy}>Continue</button>
+      </form>
+    </section>
+    </div>
+  );
+
   return (
     <div className={"app" + (sideOpen ? "" : " side-closed")}>
       {sideOpen && (
@@ -241,11 +294,14 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
             {sideOpen ? "Hide history" : "Show history"}
           </button>
           <div className="brand">Gold Layer Assistant</div>
+          {api.singleUser && me && <button className="link" disabled={busy} onClick={() => window.location.reload()}>
+            {me.user_id} · Switch user
+          </button>}
           {me && <span className="badge">{me.environment === "azure" ? "Fabric" : "Local test data"}</span>}
           {asOf && <span className="muted small">data as of {asOf}</span>}
           <div className="grow" />
-          {me?.features.ontology_upload && (me.environment === "local" || me.roles.includes("Admin")) && (
-            <OntologyUpload api={api} local={me.environment === "local"} disabled={busy} />
+          {me?.features.ontology_upload && (api.singleUser || me.environment === "local" || me.roles.includes("Admin")) && (
+            <OntologyUpload api={api} onAuthError={report} local={me.environment === "local"} disabled={busy} />
           )}
           {context && (
             <div className="meter" title={`${context.context_tokens.toLocaleString("en-US")} of ${context.budget_tokens.toLocaleString("en-US")} tokens`}>

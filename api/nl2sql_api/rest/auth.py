@@ -1,12 +1,12 @@
 """Who is calling (plan.md §11a).
 
-* Users: ``Authorization: Bearer <JWT>`` only (a token in the query string is ignored, JWT-14).
+* Default mode users: ``Authorization: Bearer <JWT>`` only (a token in the query string is ignored, JWT-14).
   local: HS256 signed with ``JWT_DEV_SECRET`` (``POST /auth/dev-token``); ``user_id`` = ``sub``.
   azure: Entra ID RS256 access tokens. The signing key comes from the tenant's JWKS (cached; an unknown
   ``kid`` refreshes it at most once per ``JWKS_REFRESH_MIN_INTERVAL_S``, JWT-11); ``iss``, ``aud``,
-  ``exp``/``nbf`` (``JWT_LEEWAY_S``) and ``tid`` are checked; ``user_id`` = ``oid``. Only the environment's
-  algorithm is accepted, so an HS256 token never passes in azure (JWT-10) and ``alg: none`` never does.
-* Admins: ``X-Admin-API-Key`` **and** a JWT with the ``Admin`` role. Keys are configured only as SHA-256
+  ``exp``/``nbf`` (``JWT_LEEWAY_S``) and ``tid`` are checked; ``user_id`` = ``oid``. The default Azure mode accepts RS256 only.
+* single_user: Agentic admin JWT via Bearer or X-Admin-Api-Key. Signed history owner.
+* Default mode admins: ``X-Admin-API-Key`` **and** a JWT with the ``Admin`` role. Keys are configured only as SHA-256
   hashes with a ``key_id``; the presented key is hashed and compared with ``hmac.compare_digest`` against
   every configured hash (KEY-10). The audit actor is ``admin-key:<key_id>``; the key is never stored.
 """
@@ -120,7 +120,7 @@ class JwksCache:
 class JwtVerifier:
     def __init__(self, settings: Settings, jwks: JwksCache | None = None) -> None:
         self.s = settings
-        if settings.is_local:
+        if settings.is_local or settings.single_user:
             self.jwks = None
         else:
             tenant = settings.ENTRA_TENANT_ID or ""
@@ -128,7 +128,13 @@ class JwtVerifier:
 
     def verify(self, token: str) -> Principal:
         try:
-            claims = self._local(token) if self.s.is_local else self._entra(token)
+            if self.s.single_user:
+                from nl2sql_api.rest.admin_jwt import verify_admin_jwt
+
+                owner = verify_admin_jwt(token, self.s)
+                return Principal(owner, frozenset({ADMIN_ROLE}))
+            else:
+                claims = self._local(token) if self.s.is_local else self._entra(token)
         except InvalidToken:
             raise
         except jwt.PyJWTError as exc:

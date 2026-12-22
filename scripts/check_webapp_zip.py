@@ -20,15 +20,14 @@ with TemporaryDirectory() as tmp:
     os.environ["PYTHONPATH"] = os.pathsep.join([str(work / "api"), str(work / "mcp_server")])
     subprocess.run([sys.executable, "-c", """
 from pathlib import Path
-import hashlib
 from fastapi.testclient import TestClient
 from combined import EmbeddedAPI, EmbeddedMCP, OntologyStore, assemble, get_context_engine, upgrade
 from offline_embeddings import HashEmbeddings
 
 secret = "s" * 32
 key = "offline-only"
-api = EmbeddedAPI(_env_file=None, JWT_DEV_SECRET=secret, MCP_UPLOAD_SECRET=secret,
-                  ADMIN_API_KEY_HASHES="test:"+hashlib.sha256(key.encode()).hexdigest())
+api = EmbeddedAPI(_env_file=None, AUTH_MODE="single_user", ADMIN_JWT_SECRET="x"*32, MCP_UPLOAD_SECRET=secret,
+                  ADMIN_API_KEY=key)
 upgrade(get_context_engine(api))
 def boot(n):
     mcp = EmbeddedMCP(_env_file=None, MCP_UPLOAD_SECRET=secret, GOLD_DB_PATH=Path("gold.sqlite").absolute(),
@@ -38,9 +37,12 @@ def boot(n):
 with boot(1) as c:
     assert c.get("/").status_code == 200 and c.get("/mcp").status_code == 404
     assert c.get("/health").is_success and c.get("/ready").is_success
-    token = c.post("/auth/dev-token", json={"user_id":"smoke", "roles":["Admin"]}).json()["access_token"]
-    headers = {"Authorization": "Bearer "+token, "X-Admin-API-Key": key}
-    assert c.get("/v1/me", headers=headers).is_success
+    assert c.post("/auth/dev-token").status_code in (404, 405)
+    assert c.post("/api/v1/admin/token").status_code == 401
+    token = c.post("/api/v1/admin/token", json={"user_id":"EMP001", "secret":key}).json()["access_token"]
+    headers = {"Authorization": "Bearer "+token}
+    me = c.get("/api/v1/me", headers=headers).json()
+    assert me["user_id"] == "EMP001" and me["roles"] == ["Admin"]
     assert c.get("/admin/ontology/integrity", headers=headers).json()["index_documents"] > 0
     md = c.get("/admin/ontology/versions", headers=headers).json()
     source = c.get("/admin/ontology/versions/1", headers=headers).text

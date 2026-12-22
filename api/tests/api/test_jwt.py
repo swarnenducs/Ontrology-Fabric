@@ -207,3 +207,93 @@ def test_dev_token_issues_working_local_tokens(api: ApiKit) -> None:
     assert me.status_code == 200 and me.json()["user_id"] == "dev.user@example.test"
     assert api.client.post("/auth/dev-token", json={"user_id": UP + "etc"}).status_code == 422
     assert api.client.post("/auth/dev-token", json={"user_id": "x", "roles": ["Owner"]}).status_code == 422
+
+
+@PR
+@pytest.mark.parametrize("azure", [False, True])
+def test_fixed_user_jwt(api, admin_key_current, azure):
+    import jwt
+    from fastapi.testclient import TestClient
+    from nl2sql_api.config import Settings
+    from nl2sql_api.rest.app import create_app
+    from tests.conftest import AZURE_EXAMPLE_VALUES
+
+    values = dict(AZURE_EXAMPLE_VALUES) if azure else {}
+    values.pop("ENTRA_TENANT_ID", None)
+    secret = uuid.uuid4().hex + uuid.uuid4().hex
+    settings = Settings(_env_file=None, **values, AUTH_MODE="single_user", ADMIN_JWT_SECRET=secret,
+                        ADMIN_API_KEY=admin_key_current.value)
+    assert secret not in str(settings.public_view())
+    assert admin_key_current.value not in str(settings.public_view())
+    app = create_app(settings, services=api.kit.services, start_background=False)
+    path = "/api/v1/admin/token"
+    key = {"X-Admin-Api-Key": admin_key_current.value}
+    with TestClient(app) as client:
+        assert client.post("/auth/dev-token").status_code == 404
+        assert client.post("/auth/token").status_code == 404
+        assert client.post(path).status_code == 401
+        assert client.post(path, json={"secret":"wrong"}).status_code == 401
+        assert client.post(path, json={"secret":"wrong"}, headers=key).status_code == 400
+        exchanged = client.post(path, json={"user_id":"EMP001", "secret":admin_key_current.value})
+        assert exchanged.status_code == 200 and admin_key_current.value not in exchanged.text
+        signed = exchanged.json()["access_token"]
+        assert client.get("/v1/me", headers=bearer(signed)).json()["user_id"] == "EMP001"
+        assert "secret" not in jwt.decode(signed, secret, algorithms=["HS256"], audience="ipp-admin")
+        assert client.get(path, headers={"X-Admin-Api-Key":"bad"}).status_code == 401
+        assert client.get("/admin/ontology/integrity", headers=key).status_code == 401
+        response = client.post(path, headers=key)
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
+        assert data["expires_in"] == 28800 and data["expires_at"].endswith("Z")
+        assert data["token_type"] == "Bearer" and "token_header" in data
+        token = data["access_token"]
+        claims = jwt.decode(token, secret, algorithms=["HS256"], audience="ipp-admin", issuer="ipp_agentic_api")
+        assert claims["sub"] == "admin" and claims["typ"] == "admin_access" and claims["jti"]
+        assert client.get(path, headers=key, params={"ttl_seconds":120}).json()["expires_in"] == 120
+        assert client.post(path, json={"admin_key":admin_key_current.value, "ttl_seconds":60}).json()["expires_in"] == 60
+        assert client.get(path, headers=key, params={"ttl_seconds":59}).status_code == 422
+        for headers in (bearer(token), {"X-Admin-Api-Key":token}):
+            me = client.get("/api/v1/me", headers={**headers, "X-User-Id":"someone"}).json()
+            assert me["user_id"] == "default_user" and me["roles"] == ["Admin"]
+            assert client.get("/admin/ontology/integrity", headers=headers).is_success
+            assert client.get("/api/v1/admin/ontology/integrity", headers=headers).is_success
+        for change in ({"sub":"other"}, {"aud":"wrong"}, {"iss":"wrong"}, {"exp":1}, {"typ":"other"}):
+            invalid = jwt.encode({**claims, **change}, secret, algorithm="HS256")
+            assert client.get("/v1/me", headers=bearer(invalid)).status_code == 401
+
+
+@PR
+def test_agentic_local_bootstrap(api):
+    from fastapi.testclient import TestClient
+    from nl2sql_api.config import Settings
+    from nl2sql_api.rest.app import create_app
+
+    settings = Settings(_env_file=None, AUTH_MODE="single_user")
+    with TestClient(create_app(settings, services=api.kit.services, start_background=False)) as client:
+        token = client.get("/api/v1/admin/token").json()["access_token"]
+        assert client.get("/v1/me", headers=bearer(token)).is_success
+
+
+@PR
+def test_agentic_session_owner(api, admin_key_current):
+    from fastapi.testclient import TestClient
+    from nl2sql_api.config import Settings
+    from nl2sql_api.rest.app import create_app
+
+    settings = Settings(_env_file=None, AUTH_MODE="single_user", ADMIN_API_KEY=admin_key_current.value)
+    with TestClient(create_app(settings, services=api.kit.services, start_background=False)) as client:
+        def issue(owner):
+            return client.post("/api/v1/admin/token", headers={"X-Admin-Api-Key": admin_key_current.value},
+                               json={"user_id": owner})
+
+        for invalid in ("", "   ", "a/b", "a"*129):
+            assert issue(invalid).status_code == 422
+        alice = bearer(issue("EMP001").json()["access_token"])
+        bob = bearer(issue("EMP002").json()["access_token"])
+        assert client.get("/v1/me", headers=alice).json()["user_id"] == "EMP001"
+        sid = client.post("/v1/sessions", headers=alice, json={}).json()["session_id"]
+        assert client.get("/v1/sessions", headers=bob).json()["items"] == []
+        for suffix in ("", "/messages", "/context"):
+            assert client.get(f"/v1/sessions/{sid}{suffix}", headers={**bob, "X-User-Id":"EMP001"}).status_code == 404
+        again = bearer(issue("EMP001").json()["access_token"])
+        assert client.get("/v1/sessions", headers=again).json()["items"][0]["session_id"] == sid

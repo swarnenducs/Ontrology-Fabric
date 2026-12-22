@@ -1,5 +1,4 @@
 """Run the Azure ZIP on loopback with isolated local data and offline embeddings."""
-import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -14,11 +13,6 @@ def main():
     root = Path(__file__).resolve().parents[1]
     data = root / ".local-webapp"
     data.mkdir(mode=0o700, exist_ok=True)
-    key = data / "admin-key.txt"
-    if not key.exists():
-        with key.open("x") as f:
-            f.write(secrets.token_urlsafe(32))
-    key.chmod(0o600)
     os.environ["ANONYMIZED_TELEMETRY"] = "False"
     with TemporaryDirectory(prefix="fabric-local-") as tmp:
         work = Path(tmp)
@@ -31,9 +25,12 @@ def main():
 
         secret = secrets.token_hex(32)
         api = EmbeddedAPI(_env_file=root / "api/.env", APP_ENV="local", MCP_UPLOAD_SECRET=secret,
-                          JWT_DEV_SECRET=secrets.token_hex(32), CONTEXT_DB_PATH=data / "context.sqlite",
-                          CHECKPOINT_DB_PATH=data / "checkpoints.sqlite", RESULTS_DIR=data / "results",
-                          ADMIN_API_KEY_HASHES="local:" + hashlib.sha256(key.read_bytes()).hexdigest())
+                          CONTEXT_DB_PATH=data / "context.sqlite",
+                          CHECKPOINT_DB_PATH=data / "checkpoints.sqlite", RESULTS_DIR=data / "results")
+        if not api.single_user or not all(
+            value and value.get_secret_value().strip() for value in (api.ADMIN_API_KEY, api.ADMIN_JWT_SECRET)
+        ):
+            raise SystemExit("Set AUTH_MODE=single_user, ADMIN_API_KEY and ADMIN_JWT_SECRET in api/.env.")
         upgrade(get_context_engine(api))
         mcp = EmbeddedMCP(_env_file=None, APP_ENV="local", MCP_UPLOAD_SECRET=secret,
                           GOLD_DB_PATH=root / "mcp_server/data/gold_dbo.sqlite", CHROMA_PATH=work / "index",

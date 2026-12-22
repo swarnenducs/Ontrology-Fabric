@@ -28,6 +28,8 @@ def services(request: Request) -> Services:
 
 def _principal(request: Request) -> Principal:
     token = bearer_token(request)
+    if token is None and request.app.state.settings.single_user:
+        token = request.headers.get(ADMIN_KEY_HEADER)
     if token is None:
         raise ApiError(401, message="A bearer token is required.", headers=_BEARER)
     try:
@@ -46,7 +48,13 @@ def current_user(request: Request) -> Principal:
 
 
 def admin_caller(request: Request) -> AdminCaller:
-    """``/admin``: a configured admin key (header only, KEY-07) **and** a JWT with the Admin role."""
+    """Agentic mode accepts the exchanged admin JWT. Default mode requires key and Admin role."""
+    if request.app.state.settings.single_user:
+        principal = current_user(request)
+        retry = request.app.state.admin_limiter.hit(principal.user_id)
+        if retry is not None:
+            raise rate_limited(retry)
+        return AdminCaller("jwt", principal)
     key = match_admin_key(request.app.state.settings.admin_keys, request.headers.get(ADMIN_KEY_HEADER))
     if key is None:
         raise ApiError(401, message="Admin credentials are required.")

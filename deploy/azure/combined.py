@@ -47,7 +47,7 @@ def assemble(api, mcp, store, *, llm=None):
     gateway = HttpMcpGateway(server, timeout_s=api.MCP_TIMEOUT_S)
     services = build_services(api, mcp=gateway, llm=llm, eval_runner=None)
     app = rest_app(api, services=services)
-    if api.is_azure:
+    if api.is_azure and not api.single_user:
         app.add_middleware(EasyAuthToken)
     app.mount("/", StaticFiles(directory=ROOT / "static", html=True), name="react")
     return app

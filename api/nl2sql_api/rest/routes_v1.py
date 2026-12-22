@@ -209,7 +209,7 @@ def stream_turn(run: Callable[[Callable[[str], None], Callable[[], bool]], TurnO
 def me(request: Request, user: Principal = Depends(current_user)) -> MeOut:
     s = request.app.state.settings
     return MeOut(user_id=user.user_id, roles=sorted(user.roles), environment=s.environment,
-                 features={"ontology_upload": bool(s.MCP_UPLOAD_SECRET and s.admin_keys),
+                 features={"ontology_upload": bool(s.MCP_UPLOAD_SECRET and (s.single_user or s.admin_keys)),
                            "procedures_available": s.is_azure, "exports": ["pptx", "pdf"],
                            "data_mode": "local_mirror" if s.is_local else "fabric"})
 
