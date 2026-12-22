@@ -194,6 +194,68 @@
             "title": "Calls",
             "type": "array"
           },
+          "confidence_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confidence Breakdown"
+          },
+          "confidence_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "moderate",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confidence Level"
+          },
+          "confidence_notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confidence Notes"
+          },
+          "confidence_score": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validation evidence points, not a probability",
+            "title": "Confidence Score"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/FileOut"
@@ -295,6 +357,64 @@
             },
             "title": "Blocks",
             "type": "array"
+          },
+          "confidence_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Breakdown"
+          },
+          "confidence_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "moderate",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Level"
+          },
+          "confidence_notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Notes"
+          },
+          "confidence_score": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Validation evidence points, not a probability",
+            "title": "Confidence Score"
           },
           "files": {
             "items": {
@@ -1483,6 +1603,7 @@
           },
           "index_mode": {
             "enum": [
+              "full",
               "vector",
               "keyword_only"
             ],
@@ -1546,7 +1667,7 @@
           "filename": {
             "maxLength": 255,
             "minLength": 4,
-            "pattern": "\\.[mM][dD]$",
+            "pattern": "(?i)\\.(md|ya?ml)$",
             "title": "Filename",
             "type": "string"
           },
@@ -1788,6 +1909,7 @@
           },
           "index_mode": {
             "enum": [
+              "full",
               "vector",
               "keyword_only"
             ],
@@ -2770,7 +2892,7 @@
     },
     "/admin/ontology/upload": {
       "post": {
-        "description": "Archive a full Markdown revision in SQL and replace the active Chroma index.",
+        "description": "Archive a full YAML or Markdown revision in SQL and replace the active Chroma index.",
         "operationId": "upload_ontology_admin_ontology_upload_post",
         "requestBody": {
           "content": {

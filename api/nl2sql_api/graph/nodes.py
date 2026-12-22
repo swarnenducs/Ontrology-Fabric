@@ -24,6 +24,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from nl2sql_api.config import Settings
+from nl2sql_api.graph.confidence import confidence_fields
 from nl2sql_api.graph.answer_payload import (
     CHAT_TABLE_ROWS,
     blocks_from_result,
@@ -841,7 +842,7 @@ class Nodes:
         ctx = state.get("mcp_context") or {}
         wanted = set((state.get("grounding") or {}).get("objects", []))
         procs = ctx.get("procedures", [])
-        entry = next((p for p in procs if p.get("procedure") in wanted), procs[0] if procs else None)
+        entry = next((p for p in procs if p.get("procedure") in wanted), procs[0] if procs and ctx.get("retrieval_mode") != "full" else None)
         if entry is None:
             return {"not_documented": ["No documented procedure matches this request."], "clarify": None}
         if not entry.get("executable"):
@@ -977,6 +978,7 @@ class Nodes:
             trace.caveats.append(caution)
         payload = make_payload(status="answer", request_id=state["request_id"], blocks=blocks,
                                as_of=trace.as_of, grounding_trace=trace.model_dump())
+        payload.update(confidence_fields(state))
         # Flat ``answer`` stays the synthesis prose for older clients; UIs prefer ``payload.blocks``.
         ref = TurnResult(request_id=state["request_id"], question=state["question"], columns=res["columns"],
                          row_count=res["row_count"], truncated=res["truncated"], answer=prose,
@@ -1461,6 +1463,7 @@ class Nodes:
         payload = make_payload(status="answer", request_id=state["request_id"], blocks=blocks,
                                as_of=prev.get("as_of"), grounding_trace=state.get("grounding_trace") or prev.get("grounding_trace"),
                                files=[info])
+        payload.update({k: v for k, v in prev.items() if k.startswith("confidence_")})
         return {"files": [info], "answer": answer, "answer_payload": payload, "status": "exported"}
 
     def call_ppt_mcp(self, state: GraphState, config: RunnableConfig) -> dict[str, Any]:

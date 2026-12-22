@@ -1,5 +1,6 @@
 """Agentic-API compatible token contract for the single-user application."""
 from datetime import datetime, timezone
+import hashlib
 import hmac
 import re
 import secrets
@@ -9,6 +10,11 @@ from typing import Literal
 import jwt
 from fastapi import Body, FastAPI, Header, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import select, update
+
+from nl2sql_api.db.session_models import (
+    AnswerFeedback, ChatSession, ChatSessionLog, ContextSnapshot, ExportFile, SessionSummary,
+)
 
 from nl2sql_api.config import Settings
 from nl2sql_api.rest.auth import ADMIN_KEY_HEADER, RateLimiter, rate_limited
@@ -45,13 +51,34 @@ def signing_secret(settings: Settings) -> str:
     raise RuntimeError("Missing ADMIN_JWT_SECRET")
 
 
+def _bind_owner(sessions, username: str) -> str:
+    """Move a legacy profile on first authenticated login without changing thread IDs."""
+    owner = hashlib.sha256(username.encode("utf-8")).hexdigest()
+    # A digest supplied as a username must never claim another profile's rows.
+    if re.fullmatch(r"[0-9a-fA-F]{64}", username):
+        return owner
+    with sessions.begin() as db:
+        column = ChatSession.user_id
+        if db.get_bind().dialect.name == "mssql":
+            column = column.collate("Latin1_General_100_BIN2")
+        legacy = column == username
+        if db.scalar(select(ChatSession.session_id).where(legacy).limit(1)) is not None:
+            threads = select(ChatSession.session_id).where(legacy)
+            for model in (ChatSessionLog, SessionSummary, ContextSnapshot, AnswerFeedback, ExportFile):
+                db.execute(update(model).where(model.session_id.in_(threads), model.user_id == username)
+                           .values(user_id=owner).execution_options(synchronize_session=False))
+            db.execute(update(ChatSession).where(legacy).values(user_id=owner)
+                       .execution_options(synchronize_session=False))
+    return owner
+
+
 def verify_admin_jwt(token: str, settings: Settings) -> str:
     claims = jwt.decode(token, signing_secret(settings), algorithms=["HS256"], audience=AUDIENCE, issuer=ISSUER,
-                        options={"require": ["iss", "aud", "sub", "typ", "iat", "nbf", "exp", "jti"]})
+                        options={"require": ["iss", "aud", "sub", "typ", "iat", "nbf", "exp", "jti", "user_id", "uid_format"]})
     if claims["sub"] != "admin" or claims["typ"] != TOKEN_TYPE:
         raise jwt.InvalidTokenError("Wrong token type")
-    owner = claims.get("user_id", settings.DEFAULT_USER_ID)
-    if not isinstance(owner, str) or not re.fullmatch(USER_ID_PATTERN, owner):
+    owner = claims["user_id"]
+    if claims["uid_format"] != "sha256" or not isinstance(owner, str) or not re.fullmatch(r"[0-9a-f]{64}", owner):
         raise jwt.InvalidTokenError("Invalid session owner")
     return owner
 
@@ -64,14 +91,14 @@ def register_token_routes(app: FastAPI, settings: Settings) -> None:
         retry = limit.hit(request.client.host if request.client else "unknown")
         if retry is not None:
             raise rate_limited(retry)
-        if expected and not hmac.compare_digest(expected.encode(), key.strip().encode()):
+        if not expected or not hmac.compare_digest(expected.encode(), key.strip().encode()):
             raise ApiError(401, "admin_key_required", "Enter a valid admin API key.")
         now = int(time.time())
         ttl = ttl_seconds or settings.ADMIN_TOKEN_TTL_SECONDS
         claims = dict(iss=ISSUER, aud=AUDIENCE, sub="admin", typ=TOKEN_TYPE, iat=now, nbf=now,
                       exp=now + ttl, jti=secrets.token_urlsafe(16))
-        if user_id:
-            claims["user_id"] = user_id
+        claims["user_id"] = _bind_owner(request.app.state.services.admin.sessions, user_id or settings.DEFAULT_USER_ID)
+        claims["uid_format"] = "sha256"
         response.headers["Cache-Control"] = "no-store"
         return AdminTokenResponse(access_token=jwt.encode(claims, signing_secret(settings), algorithm="HS256"),
                                   expires_in=ttl, expires_at=datetime.fromtimestamp(now + ttl, timezone.utc)

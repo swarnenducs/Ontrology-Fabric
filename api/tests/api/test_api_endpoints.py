@@ -115,6 +115,8 @@ def test_api03_answer_stream(api: ApiKit) -> None:
     answer = dict(events)["answer"]
     assert answer["request_id"] == "req-1" and answer["status"] == "answered" and "products" in answer["answer"]
     assert answer["trace"]["objects"]
+    assert answer["confidence_score"] == answer["payload"]["confidence_score"] == sum(answer["confidence_breakdown"].values())
+    assert answer["confidence_level"] in ("low", "moderate", "high")
     assert answer["payload_version"] == "1.0" and answer["blocks"] and answer["payload"]["blocks"]
     assert any(b.get("type") in ("text", "table", "list", "record", "scalar") for b in answer["blocks"])
     assert dict(events)["done"] == {"request_id": "req-1", "status": "answered",
@@ -203,6 +205,7 @@ def test_get_messages_after_turns(api: ApiKit) -> None:
     assert body["messages"][0]["request_id"] == first["request_id"]
     assert body["messages"][1].get("payload", {}).get("payload_version") == "1.0"
     assert body["messages"][1]["payload"]["blocks"]
+    assert isinstance(body["messages"][1]["payload"]["confidence_score"], int)
     assert body["pending"] is None and body["running_summary"] is None
 
 
@@ -594,3 +597,9 @@ def test_ontology_upload(api: ApiKit, admin_key_current, monkeypatch):
     result["status"] = "updated"
     stream = api.client.post(path, json=body, headers={**headers, "Accept": "text/event-stream"})
     assert stream.text.index("validation") < stream.text.index("finalize") < stream.text.index("event: complete")
+    for ext in ("yml", "YAML"):
+        content = "ontology: {version: '1.6'}"
+        uploaded = api.client.post(path, json={"filename": f"test.{ext}", "markdown": content}, headers=headers)
+        download = api.client.get(f"{versions}/{uploaded.json()['id']}", headers=headers)
+        assert download.text == content
+        assert download.headers["content-disposition"].endswith(f'.{ext.lower()}"')

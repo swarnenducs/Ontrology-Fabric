@@ -237,8 +237,12 @@ def test_fixed_user_jwt(api, admin_key_current, azure):
         exchanged = client.post(path, json={"user_id":"EMP001", "secret":admin_key_current.value})
         assert exchanged.status_code == 200 and admin_key_current.value not in exchanged.text
         signed = exchanged.json()["access_token"]
-        assert client.get("/v1/me", headers=bearer(signed)).json()["user_id"] == "EMP001"
-        assert "secret" not in jwt.decode(signed, secret, algorithms=["HS256"], audience="ipp-admin")
+        assert client.get("/v1/me", headers=bearer(signed)).json()["user_id"] == hashlib.sha256(b"EMP001").hexdigest()
+        payload = jwt.decode(signed, secret, algorithms=["HS256"], audience="ipp-admin")
+        assert payload["user_id"] == hashlib.sha256(b"EMP001").hexdigest()
+        assert "secret" not in payload and "EMP001" not in str(payload)
+        del payload["uid_format"]
+        assert client.get("/v1/me", headers=bearer(jwt.encode(payload, secret, algorithm="HS256"))).status_code == 401
         assert client.get(path, headers={"X-Admin-Api-Key":"bad"}).status_code == 401
         assert client.get("/admin/ontology/integrity", headers=key).status_code == 401
         response = client.post(path, headers=key)
@@ -254,24 +258,24 @@ def test_fixed_user_jwt(api, admin_key_current, azure):
         assert client.get(path, headers=key, params={"ttl_seconds":59}).status_code == 422
         for headers in (bearer(token), {"X-Admin-Api-Key":token}):
             me = client.get("/api/v1/me", headers={**headers, "X-User-Id":"someone"}).json()
-            assert me["user_id"] == "default_user" and me["roles"] == ["Admin"]
+            assert me["user_id"] == hashlib.sha256(b"default_user").hexdigest() and me["roles"] == ["Admin"]
             assert client.get("/admin/ontology/integrity", headers=headers).is_success
             assert client.get("/api/v1/admin/ontology/integrity", headers=headers).is_success
-        for change in ({"sub":"other"}, {"aud":"wrong"}, {"iss":"wrong"}, {"exp":1}, {"typ":"other"}):
+        for change in ({"user_id":"EMP001"}, {"uid_format":"plain"}, {"sub":"other"}, {"aud":"wrong"}, {"iss":"wrong"}, {"exp":1}, {"typ":"other"}):
             invalid = jwt.encode({**claims, **change}, secret, algorithm="HS256")
             assert client.get("/v1/me", headers=bearer(invalid)).status_code == 401
 
 
 @PR
-def test_agentic_local_bootstrap(api):
+def test_agentic_local_requires_configured_key(api):
     from fastapi.testclient import TestClient
     from nl2sql_api.config import Settings
     from nl2sql_api.rest.app import create_app
 
     settings = Settings(_env_file=None, AUTH_MODE="single_user")
     with TestClient(create_app(settings, services=api.kit.services, start_background=False)) as client:
-        token = client.get("/api/v1/admin/token").json()["access_token"]
-        assert client.get("/v1/me", headers=bearer(token)).is_success
+        assert client.get("/api/v1/admin/token").status_code == 401
+        assert client.post("/api/v1/admin/token", json={"secret":"test"}).status_code == 401
 
 
 @PR
@@ -288,9 +292,23 @@ def test_agentic_session_owner(api, admin_key_current):
 
         for invalid in ("", "   ", "a/b", "a"*129):
             assert issue(invalid).status_code == 422
+        from nl2sql_api.db.session_models import ChatSession
+        sessions = api.kit.services.admin.sessions
+        legacy_id = str(uuid.uuid4())
+        with sessions.begin() as db:
+            db.add(ChatSession(session_id=legacy_id, user_id="EMP001"))
+        assert client.post("/api/v1/admin/token", json={"user_id":"EMP001", "secret":"wrong"}).status_code == 401
+        with sessions() as db:
+            assert db.get(ChatSession, legacy_id).user_id == "EMP001"
         alice = bearer(issue("EMP001").json()["access_token"])
+        assert client.get(f"/v1/sessions/{legacy_id}", headers=alice).status_code == 200
+        with sessions() as db:
+            assert db.get(ChatSession, legacy_id).user_id == hashlib.sha256(b"EMP001").hexdigest()
+        for other in ("emp001", hashlib.sha256(b"EMP001").hexdigest()):
+            token = bearer(issue(other).json()["access_token"])
+            assert client.get(f"/v1/sessions/{legacy_id}", headers=token).status_code == 404
         bob = bearer(issue("EMP002").json()["access_token"])
-        assert client.get("/v1/me", headers=alice).json()["user_id"] == "EMP001"
+        assert client.get("/v1/me", headers=alice).json()["user_id"] == hashlib.sha256(b"EMP001").hexdigest()
         sid = client.post("/v1/sessions", headers=alice, json={}).json()["session_id"]
         assert client.get("/v1/sessions", headers=bob).json()["items"] == []
         for suffix in ("", "/messages", "/context"):

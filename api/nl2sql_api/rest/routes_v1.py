@@ -144,6 +144,7 @@ def outcome_events(o: TurnOutcome) -> Iterator[str]:
         yield sse("answer", AnswerEvent(
             request_id=o.request_id, status=o.status, answer=o.answer, trace=o.trace, files=files,
             payload=payload,
+            **{k: v for k, v in (o.payload or {}).items() if k.startswith("confidence_")},
             payload_version=(payload.payload_version if payload else None),
             blocks=(payload.blocks if payload else None),
             as_of=(payload.as_of if payload else (o.trace or {}).get("as_of") if o.trace else None),

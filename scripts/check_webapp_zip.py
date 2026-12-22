@@ -20,6 +20,7 @@ with TemporaryDirectory() as tmp:
     os.environ["PYTHONPATH"] = os.pathsep.join([str(work / "api"), str(work / "mcp_server")])
     subprocess.run([sys.executable, "-c", """
 from pathlib import Path
+import hashlib
 from fastapi.testclient import TestClient
 from combined import EmbeddedAPI, EmbeddedMCP, OntologyStore, assemble, get_context_engine, upgrade
 from offline_embeddings import HashEmbeddings
@@ -42,13 +43,13 @@ with boot(1) as c:
     token = c.post("/api/v1/admin/token", json={"user_id":"EMP001", "secret":key}).json()["access_token"]
     headers = {"Authorization": "Bearer "+token}
     me = c.get("/api/v1/me", headers=headers).json()
-    assert me["user_id"] == "EMP001" and me["roles"] == ["Admin"]
-    assert c.get("/admin/ontology/integrity", headers=headers).json()["index_documents"] > 0
+    assert me["user_id"] == hashlib.sha256(b"EMP001").hexdigest() and me["roles"] == ["Admin"]
+    assert c.get("/admin/ontology/integrity", headers=headers).json()["index_documents"] == 1
     md = c.get("/admin/ontology/versions", headers=headers).json()
     source = c.get("/admin/ontology/versions/1", headers=headers).text
     response = c.post("/admin/ontology/upload", headers={**headers, "Accept":"text/event-stream"},
                       json={"filename":"test.md","markdown":source})
-    assert "embedding" in response.text and "event: complete" in response.text, response.text
+    assert "document" in response.text and "event: complete" in response.text, response.text
 with boot(2) as c:
     history = c.get("/admin/ontology/versions", headers=headers).json()
     assert history[0]["active"] and history[0]["id"] == 2 and len(history)==2

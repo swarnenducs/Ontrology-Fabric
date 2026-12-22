@@ -92,17 +92,19 @@ def ontology_source(number: int, svc: Services = Depends(services)):
         row = db.get(OntologyVersion, number)
         if not row:
             raise ApiError(404, "not_found", "Ontology revision not found.")
-        return Response(row.markdown, media_type="text/markdown", headers={
-            "Content-Disposition": f'attachment; filename="ontology-{number}.md"', "Cache-Control": "no-store"})
+        ext = row.filename.rsplit(".", 1)[-1].lower()
+        ext = ext if ext in ("yml", "yaml") else "md"
+        return Response(row.markdown, media_type="text/markdown" if ext == "md" else "application/yaml", headers={
+            "Content-Disposition": f'attachment; filename="ontology-{number}.{ext}"', "Cache-Control": "no-store"})
 
 
 @router.post("/ontology/upload", response_model=OntologyUploadOut,
              responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}})
 def upload_ontology(request: Request, body: OntologyUploadIn, caller: AdminCaller = Depends(admin_caller),
                     archive: OntologyVersions = Depends(_versions)) -> OntologyUploadOut | StreamingResponse:
-    """Archive a full Markdown revision in SQL and replace the active Chroma index."""
+    """Archive a full YAML or Markdown revision in SQL and replace the active Chroma index."""
     if not body.markdown.strip() or len(body.markdown.encode("utf8")) > 1048576:
-        raise ApiError(422, "invalid_file", "Choose a nonempty Markdown file up to 1 MiB.")
+        raise ApiError(422, "invalid_file", "Choose a nonempty YAML or Markdown file up to 1 MiB.")
     args = (archive, body, caller.principal.user_id)
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(_upload_events(*args), media_type="text/event-stream",
@@ -146,7 +148,7 @@ def _run_upload(archive, body, user, progress=None):
     except McpError as exc:
         raise ApiError(503, "upload_failed", "Could not confirm the ontology update.") from exc
     if result.get("status") == "invalid":
-        raise ApiError(422, "invalid_ontology", "Check the YAML fence, ontology schema, overlays and waivers.")
+        raise ApiError(422, "invalid_ontology", "Check the YAML syntax, ontology schema and mappings. Markdown requires one fenced YAML block.")
     if result.get("status") == "busy":
         raise ApiError(409, "upload_busy", "Another ontology is being indexed. Try again later.")
     return OntologyUploadOut.model_validate(result)
@@ -157,7 +159,7 @@ def ontology_reindex(svc: Services = Depends(services)) -> ReindexOut:
     """The index is built and checked by the MCP server (a stale index stops it from starting), so this
     reports its state and what to run; the API cannot rebuild another service's index (D11-4)."""
     st = _ontology(svc)
-    current = st.index_mode == "vector" and bool(st.index_documents)
+    current = st.index_mode in ("full", "vector") and bool(st.index_documents)
     return ReindexOut(status="current" if current else "rebuild_required", index_mode=st.index_mode,
                       index_documents=st.index_documents, action=None if current else REINDEX_ACTION)
 

@@ -1,6 +1,6 @@
 ---
 name: SQL_CORRECTION_PROMPT
-version: "2.1"
+version: "2.2"
 purpose: Fix a query that failed validation or execution, without new objects.
 output_model: SqlCorrection
 inputs:

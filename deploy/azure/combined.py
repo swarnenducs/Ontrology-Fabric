@@ -1,6 +1,7 @@
 """One Azure App Service process. No MCP listener or service-to-service network hop."""
 import os
 import tempfile
+from typing import Literal
 from pathlib import Path
 
 from fastapi.staticfiles import StaticFiles
@@ -23,6 +24,7 @@ class EmbeddedAPI(APISettings):
 
 
 class EmbeddedMCP(MCPSettings):
+    RETRIEVAL_MODE: Literal["full", "hybrid"] = "full"
     embedded_mcp = True
 
 

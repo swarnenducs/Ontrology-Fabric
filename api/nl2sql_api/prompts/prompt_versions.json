@@ -1,7 +1,7 @@
 {
   "ANALYST_AGENT_PROMPT": {
-    "version": "1.0",
-    "fingerprint": "72c71f563684bf2af244e4bdb928b1722854afeb34652639d30b50978765201c"
+    "version": "1.1",
+    "fingerprint": "408e2fbfdf384e12557383fa7c85e78c73685964f4d52a259810813a4c06d272"
   },
   "ANSWER_SYNTHESIS_PROMPT": {
     "version": "2.3",
@@ -24,8 +24,8 @@
     "fingerprint": "486ecb21da7fc91313527afab7fe3de463650979998b504482dde3caece3e202"
   },
   "GROUNDING_PROMPT": {
-    "version": "2.0",
-    "fingerprint": "8ec33906443fc358b73ecef9740a637e43cc622258d938e1b129ddb400bb6893"
+    "version": "2.2",
+    "fingerprint": "3b7966abcbed8b85599450279a39fa8b364ca9b26d44c8b016ce9834a257025b"
   },
   "INTENT_ROUTER_PROMPT": {
     "version": "2.6",
@@ -44,11 +44,11 @@
     "fingerprint": "6d05b2a18a4dab5be2c2d2c5b01bb7f5d8d760e939585b9cb09aaa2528170085"
   },
   "SQL_CORRECTION_PROMPT": {
-    "version": "2.1",
-    "fingerprint": "20305b1504d36eb37ecbcb73b991b2e5c65a958a33338beec32ac6ffb02a29c1"
+    "version": "2.2",
+    "fingerprint": "c5d45d34f6ecf72df3b780257c932326541d5ff86820b43ed79972bcec6d4f42"
   },
   "SQL_GENERATION_PROMPT": {
-    "version": "2.1",
-    "fingerprint": "9f2c6bcfc18be61168189d02fef26b83f8c74745a36a6de225449aaa419dfe1f"
+    "version": "2.2",
+    "fingerprint": "014d8c0a62d1ce77e25fcfce6782c947fcd0e98b26c5e0875aed94ef1829f514"
   }
 }

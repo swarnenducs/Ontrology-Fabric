@@ -2,14 +2,14 @@ import { useRef, useState } from "react";
 import { ApiClient, ApiError, type OntologyRevision } from "../api";
 
 const stages = [
-  ["upload", "Upload Markdown"],
+  ["upload", "Upload ontology file"],
   ["archive", "Stage revision in SQL"],
   ["validation", "Validate ontology"],
-  ["embedding", "Generate embeddings"],
+  ["document", "Prepare ontology"],
   ["indexing", "Build Chroma index"],
   ["verification", "Verify index"],
   ["activation", "Activate new ontology"],
-  ["cleanup", "Remove previous embeddings"],
+  ["cleanup", "Remove previous index"],
   ["finalize", "Confirm SQL revision"],
 ] as const;
 
@@ -47,7 +47,7 @@ export function OntologyUpload({ api, local, disabled, onAuthError }: {
   }
 
   const finished = stage === "updated" || stage === "cleanup_pending";
-  const current = finished ? stages.length : stages.findIndex(([id]) => id === stage);
+  const current = finished ? stages.length : stages.findIndex(([id]) => id === (stage === "embedding" ? "document" : stage));
 
   return <>
     <button className="btn" disabled={disabled} onClick={() => dialog.current?.showModal()}>Upload ontology</button>
@@ -76,8 +76,8 @@ export function OntologyUpload({ api, local, disabled, onAuthError }: {
           const r = await api.uploadOntology(file, credential, local, setStage);
           setStage(r.status);
           setHistory([]);
-          setResult(`SQL revision #${r.id} · Ontology v${r.version} is active with ${r.documents} indexed documents. ` +
-            (r.status === "updated" ? "Previous embeddings removed." : "Previous collection cleanup is pending. Contact the administrator."));
+          setResult(`SQL revision #${r.id} · Ontology v${r.version} is active with ${r.documents} indexed document${r.documents === 1 ? "" : "s"}. ` +
+            (r.status === "updated" ? "Previous index removed." : "Previous collection cleanup is pending. Contact the administrator."));
           form.reset();
           setFile(undefined);
         } catch (err) {
@@ -88,13 +88,13 @@ export function OntologyUpload({ api, local, disabled, onAuthError }: {
         }
       }}>
         <h2 id="ontology-title">Replace ontology</h2>
-        <p>Upload a UTF-8 Markdown file containing one fenced YAML block. SQL retains each revision. The verified index replaces the current embeddings for everyone.</p>
-        <label>Ontology file (.md, up to 1 MiB)
-          <input type="file" accept=".md" required disabled={busy} onChange={e => {
+        <p>Upload UTF-8 YAML or Markdown with one fenced YAML block. SQL retains each revision. The default mode sends the full YAML to the chat model for each question. V19 keeps the validated SQL catalog. Changes apply to everyone.</p>
+        <label>Ontology file (.md, .yml, .yaml, up to 1 MiB)
+          <input type="file" accept=".md,.yml,.yaml" required disabled={busy} onChange={e => {
             setStage("");
             const next = e.target.files?.[0];
-            const invalid = next && (!/\.md$/i.test(next.name) || !next.size || next.size > 1048576);
-            setError(invalid ? "Select a nonempty .md file up to 1 MiB." : "");
+            const invalid = next && (!/\.(md|ya?ml)$/i.test(next.name) || !next.size || next.size > 1048576);
+            setError(invalid ? "Select a nonempty .md, .yml or .yaml file up to 1 MiB." : "");
             setResult("");
             setFile(invalid ? undefined : next);
           }} />
@@ -123,7 +123,7 @@ export function OntologyUpload({ api, local, disabled, onAuthError }: {
         {result && <div role="status">{result}</div>}
         <footer>
           <button type="button" className="btn" disabled={busy} onClick={() => dialog.current?.close()}>Close</button>
-          <button className="btn primary" disabled={!file || busy}>Replace embeddings</button>
+          <button className="btn primary" disabled={!file || busy}>Replace ontology</button>
         </footer>
       </form>
     </dialog>

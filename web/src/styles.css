@@ -71,7 +71,13 @@ code, pre { font-family: "Cascadia Code", Consolas, monospace; font-size: 0.85em
 @keyframes spin { to { transform: rotate(360deg); } }
 .steps summary { font-size: 0.8rem; color: var(--muted); cursor: pointer; }
 .steps ol { margin: 4px 0 8px; font-size: 0.85rem; color: var(--muted); }
-.msg-actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+.confidence { font-size: .8rem; font-weight: 600; padding: 3px 8px; border-radius: 6px; }
+.confidence.high { color: #126345; background: #e6f6ef; }
+.confidence.moderate { color: #784913; background: #fff3d5; }
+.confidence.low { color: #922737; background: #ffedef; }
+.score-breakdown > div { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; font-size: .85rem; border-bottom: 1px solid var(--line); }
+.score-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; }
+.msg-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 8px; }
 .req-tag { margin-left: auto; font-family: "Cascadia Code", Consolas, monospace; font-size: 0.72rem; color: #a197aa; }
 
 /* blocks */

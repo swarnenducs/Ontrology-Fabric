@@ -26,6 +26,9 @@ const longAnswer = {
       { type: "notice", level: "info", code: "MORE_ROWS", title: "More rows available",
         message: "This result has 120 rows and the chat shows the first 10. Would you like all 120 rows in Excel?" },
     ],
+    confidence_score: 94, confidence_level: "high",
+    confidence_breakdown: { ontology_mapping: 30, intent_understanding: 14, sql_validation: 20,
+      business_rules: 15, result_validation: 15 },
     grounding_trace: { sql: "SELECT TOP (500) ...", objects: ["dbo.fact_agreement_item"], data_mode: "local_mirror", as_of: "2026-10-19" },
   },
   calls: [{ seq: 1, kind: "llm", name: "INTENT_ROUTER_PROMPT", duration_ms: 12, status: "ok" }],
@@ -97,7 +100,9 @@ describe("App", () => {
     render(<App api={new ApiClient("u", fetcher as unknown as typeof fetch)} />);
     fireEvent.click(await screen.findByText("Agreement prices"));
     await screen.findByText(/Prices range/);
+    expect(screen.getByText("Confidence 94% · high")).toBeTruthy();
     fireEvent.click(screen.getByText("Details"));
+    expect(screen.getByText("14 / 20")).toBeTruthy();
     expect(screen.getByText("SELECT TOP (500) ...")).toBeTruthy();
     expect(screen.getByText("Test data (local copy) · as of 2026-10-19")).toBeTruthy();
   });
@@ -122,7 +127,7 @@ it("unlocks the combined UI with an API key and reuses the JWT for uploads", asy
       : json({ error: { code: "admin_key_required" } }, 401);
     expect(headers.get("Authorization")).toBe("Bearer signed");
     return path === "/v1/me"
-      ? json({ user_id: "local-dev", roles: ["Admin"], environment: "local", features: { ontology_upload: true } })
+      ? json({ user_id: "08846e81b3a87fd9cc39d4023a75dcff47a6588055793a5f065212e668c94fe6", roles: ["Admin"], environment: "local", features: { ontology_upload: true } })
       : json({ items: [] });
   });
   render(<App api={api} />);
@@ -131,5 +136,6 @@ it("unlocks the combined UI with an API key and reuses the JWT for uploads", asy
   fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "sample" } });
   fireEvent.click(screen.getByText("Continue"));
   expect(await screen.findByText("Upload ontology")).toBeTruthy();
+  expect(screen.getByText("local-dev · Switch user")).toBeTruthy();
   expect(screen.queryByLabelText("Admin API key")).toBeNull();
 });

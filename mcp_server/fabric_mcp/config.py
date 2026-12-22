@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     CHROMA_PATH: Path = Path("data/chroma_ontology_db")
     CHROMA_COLLECTION: str = Field("fabric_gold_ontology", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{1,510}[A-Za-z0-9]$")
     # Vector hits farther than this cosine distance are dropped (distance = 1 - similarity; plan.md §6.2).
+    RETRIEVAL_MODE: Literal["full", "hybrid"] = "hybrid"
     RETRIEVAL_MAX_DISTANCE: float = Field(0.75, gt=0.0, le=2.0)
 
     # --- Reports (rendered in memory and returned to the caller; the server keeps no files) ----
@@ -120,14 +121,14 @@ class Settings(BaseSettings):
                 if not getattr(self, name):
                     problems.append(f"{name} is required when APP_ENV=azure")
             # Questions and ontology text stay in the tenant in azure (plan.md §1.1). Locally any provider works.
-            if self.EMBED_PROVIDER != "azure_openai":
+            if self.RETRIEVAL_MODE == "hybrid" and self.EMBED_PROVIDER != "azure_openai":
                 problems.append("EMBED_PROVIDER must be 'azure_openai' when APP_ENV=azure (plan.md §1.1)")
             if self.FABRIC_AUTH == "service_principal":
                 for name in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET"):
                     if not getattr(self, name):
                         problems.append(f"{name} is required when FABRIC_AUTH=service_principal")
             # managed_identity / cli / default / interactive: no client secret required
-        if self.EMBED_PROVIDER == "azure_openai":
+        if self.RETRIEVAL_MODE == "hybrid" and self.EMBED_PROVIDER == "azure_openai":
             for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_VERSION"):
                 if not getattr(self, name):
                     problems.append(f"{name} is required when EMBED_PROVIDER is azure_openai")

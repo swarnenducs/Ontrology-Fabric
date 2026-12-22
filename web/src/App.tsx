@@ -260,7 +260,9 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
         try {
           await api.unlock(key, userId);
           const identity = await api.me();
-          if (identity.user_id !== userId) {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(userId));
+          const expected = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+          if (identity.user_id !== expected) {
             setProblem("The server could not confirm your user ID. Please refresh and try again.");
             return;
           }
@@ -295,7 +297,7 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
           </button>
           <div className="brand">Gold Layer Assistant</div>
           {api.singleUser && me && <button className="link" disabled={busy} onClick={() => window.location.reload()}>
-            {me.user_id} · Switch user
+            {api.sessionOwner} · Switch user
           </button>}
           {me && <span className="badge">{me.environment === "azure" ? "Fabric" : "Local test data"}</span>}
           {asOf && <span className="muted small">data as of {asOf}</span>}

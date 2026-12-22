@@ -107,6 +107,14 @@ def test_weak_attribute_names_do_not_add_entities(lexical: Retriever) -> None:
     assert "dbo.gld_clarivate_usdrg_summary" not in ctx.objects
 
 
+def test_classification_labels_are_values(lexical: Retriever) -> None:
+    ctx = lexical.retrieve(
+        "Show CHURN_RATE for claims classified as LOW_PRICE_RISK, CHARGEBACK_RISK, or LOW_REVENUE_RISK."
+    )
+    assert any("column CHURN_RATE" in reason for reason in ctx.not_documented)
+    assert all("_RISK" not in reason for reason in ctx.not_documented)
+
+
 def test_literal_object_and_column(lexical: Retriever) -> None:
     ctx = lexical.retrieve("Sum CLAIM_SUB_TOTAL_2 from dbo.fact_claims")
     assert {p.kind for p in ctx.pinned} >= {"object", "column"} and ctx.core_objects == {"dbo.fact_claims"}
@@ -334,3 +342,39 @@ def test_chroma_metadata_is_json_safe(onto: Ontology) -> None:
             assert isinstance(v, str | int | float | bool), (d.id, k)
             if k in ("entities", "views", "columns", "parameters", "related_entities", "mapping"):
                 json.loads(v)
+
+
+def test_compound_view_match_without_vector_hit(lexical: Retriever) -> None:
+    ctx = lexical.retrieve("Where are we underpenetrated in this account on product level?")
+    view = next(v for v in ctx.views if v.view == "dbo.vw_under_penetration")
+    assert not view.queryable
+    assert not lexical.retrieve("Show products").views
+
+
+def test_hybrid_ranking_respects_budget_and_catalog() -> None:
+    from fabric_mcp.ontology.retriever import HybridRanker
+
+    ranker = HybridRanker({"sales": ["sales decline", "declining account revenue"],
+                           "pricing": ["competitor pricing"]})
+    assert ranker.rank("accounts with declining revenue", {"pricing": .5, "unknown": 0}, 1) == ["sales"]
+    assert ranker.rank("sales decline", {}, 0) == []
+    assert ranker.rank("sales", {}, 2) == []
+
+
+def test_intent_context_is_retrieval_only(tmp_path, full: Retriever) -> None:
+    from fabric_mcp.ontology.intents import IntentIndex
+
+    source = tmp_path / "routes.yml"
+    source.write_text(yaml.safe_dump({"ontology": {"analytical_intents": [{
+        "id": "decline", "question": "Which accounts show sales decline?",
+        "synonyms": ["stopped buying accounts"], "grain": "account",
+        "preferred_view": "dbo.vw_unknown", "canonical_sql": "SELECT secret FROM unknown",
+    }]}}))
+    retriever = Retriever(full.onto, full.index)
+    retriever.intent_index = IntentIndex(source, chromadb.PersistentClient(path=str(tmp_path / "db")),
+                                        full.index.embedder)
+    ctx = retriever.retrieve("stopped buying accounts")
+    assert ctx.examples[0].mapping["business_context_only"]["grain"] == "account"
+    assert "dbo.vw_unknown" not in ctx.objects
+    assert "SELECT secret" not in ctx.to_prompt_yaml()
+    assert not any("analytical_intent_id" in ex.mapping for ex in retriever.retrieve("Show sales by customer").examples)

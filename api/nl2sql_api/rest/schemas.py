@@ -41,7 +41,7 @@ class DevTokenOut(_Out):
 
 # ------------------------------------------------------------------------------------ me
 class OntologyUploadIn(_In):
-    filename: str = Field(min_length=4, max_length=255, pattern=r"\.[mM][dD]$")
+    filename: str = Field(min_length=4, max_length=255, pattern=r"(?i)\.(md|ya?ml)$")
     markdown: str = Field(min_length=1, max_length=1048576)
 
 
@@ -120,7 +120,14 @@ class SessionDetail(SessionOut):
     last_snapshot_at: datetime | None
 
 
-class AnswerPayload(_Out):
+class ConfidenceFields(_Out):
+    confidence_score: int | None = Field(None, ge=0, le=100, description="Validation evidence points, not a probability")
+    confidence_level: Literal["high", "moderate", "low"] | None = None
+    confidence_breakdown: dict[str, int] | None = None
+    confidence_notes: list[str] | None = None
+
+
+class AnswerPayload(ConfidenceFields):
     """Typed chat envelope (§5.6). UI clients render ``blocks`` in order; they never reformat ``d``."""
 
     model_config = ConfigDict(extra="allow")
@@ -305,7 +312,7 @@ class ClarificationEvent(_Out):
     log: dict[str, Any] | None = None
 
 
-class AnswerEvent(_Out):
+class AnswerEvent(ConfidenceFields):
     request_id: str
     status: Literal["answered", "exported", "summarized"]
     answer: str | None
@@ -363,7 +370,7 @@ class OntologyOut(_Out):
     waived: int
     unwaived: list[str]
     stale_waivers: list[str]
-    index_mode: Literal["vector", "keyword_only"]
+    index_mode: Literal["full", "vector", "keyword_only"]
     index_documents: int | None
 
 
@@ -429,7 +436,7 @@ class PurgeOut(_Out):
 
 class ReindexOut(_Out):
     status: Literal["current", "rebuild_required"]
-    index_mode: Literal["vector", "keyword_only"]
+    index_mode: Literal["full", "vector", "keyword_only"]
     index_documents: int | None
     action: str | None
 

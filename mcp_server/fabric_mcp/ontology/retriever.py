@@ -17,7 +17,9 @@ Nothing here invents an object: every item in the context comes from the loaded 
 """
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
 from collections.abc import Iterable
 from typing import Any, Literal
 
@@ -43,6 +45,10 @@ _STOP = {"a", "an", "and", "by", "ea", "for", "in", "of", "on", "per", "the", "t
 _CODE = re.compile(r"\b(ZB[A-Z0-9]{2})\b", re.I)
 _OBJECT = re.compile(r"\b(?:([A-Za-z_][A-Za-z0-9_]*)\.)?((?:dim|fact|gld|vw|usp|xref|ml)_[A-Za-z0-9_]+)\b", re.I)
 _COLUMN = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
+_CLASSIFICATION = re.compile(
+    rf"(?i:\bclassified\s+as)\s+{_COLUMN.pattern}"
+    rf"(?:(?:\s*,\s*(?:(?i:or|and)\s+)?|\s+(?i:or|and)\s+){_COLUMN.pattern})*"
+)
 _SOURCE_STRONG = {"synonym", "entity_name"}
 
 
@@ -76,6 +82,39 @@ def tokens(text: str) -> list[str]:
 
 def _name_words(name: str) -> set[str]:
     return {t for t in tokens(humanize(name)) if t not in _STOP}
+
+
+def _terms(text: str) -> set[str]:
+    words = _words(text)
+    # Business questions often collapse a compound used in a schema name.
+    return {("penetrat" if part == "penetration" else _stem(part)) for word in words if word not in _STOP
+            for part in (("under", word[5:]) if word.startswith("underpenetr") else (word,))}
+
+
+class HybridRanker:
+    """Combine cosine similarity with rare-word overlap across short catalog descriptions."""
+
+    def __init__(self, descriptions: dict[str, list[str]]):
+        self.docs = {key: [_terms(t) for t in texts] for key, texts in descriptions.items()}
+        counts = Counter(word for variants in self.docs.values() for word in set().union(*variants))
+        self.weights = {w: 1 + math.log((1 + len(self.docs)) / (1 + n)) for w, n in counts.items()}
+
+    def rank(self, question: str, distances: dict[str, float], limit: int) -> list[str]:
+        query = _terms(question)
+
+        def weight(words):
+            return sum(self.weights.get(w, 1) for w in sorted(words))
+
+        scores = {}
+        for key, variants in self.docs.items():
+            overlap = 0.0
+            for terms in variants:
+                shared = query & terms
+                if len(shared) >= 2:
+                    overlap = max(overlap, weight(shared) / math.sqrt(weight(query) * weight(terms)))
+            if key in distances or overlap >= 0.42:
+                scores[key] = overlap + max(0, 1 - distances.get(key, 1))
+        return sorted(scores, key=lambda k: (-scores[k], k))[:limit]
 
 
 # --------------------------------------------------------------------------- output models
@@ -212,9 +251,21 @@ class Retriever:
                  top_k: dict[DocType, int] | None = None) -> None:
         self.onto = onto
         self.index = index
+        self.intent_index = None
+        if index and onto.body.business_intents:
+            from fabric_mcp.ontology.intents import IntentIndex
+
+            self.intent_index = IntentIndex.from_catalog(onto.body.business_intents, index.collection)
         self.max_distance = max_distance
         self.top_k = dict(TOP_K if top_k is None else top_k)
         self.graph = get_graph(onto)
+        self.example_ranker = HybridRanker({
+            str(i): [ex.question, *ex.synonyms]
+            for i, ex in enumerate(onto.body.natural_language_examples) if ex in onto.usable_examples
+        })
+        self.view_ranker = HybridRanker({
+            v.view: [humanize(v.view), v.purpose] for _, v in onto.body.all_views
+        })
         # synonym phrases as stemmed token tuples (several keys can normalise to the same tuple)
         self._phrases: dict[tuple[str, ...], list[SynonymTarget]] = {}
         for key, targets in onto.synonym_index.items():
@@ -274,7 +325,10 @@ class Retriever:
             pins.append(PinnedTerm(term=m.group(0), kind="condition_code", entity=info.entity, object=info.object,
                                    column=next(iter(info.columns.values()), None)))
             add(core, info.entity, f"condition type {code}")
-        for col in dict.fromkeys(_COLUMN.findall(question)):
+        # Classification labels are filter values. Keep them in the original
+        # question for grounding, without treating them as physical columns.
+        field_text = _CLASSIFICATION.sub(" ", question)
+        for col in dict.fromkeys(_COLUMN.findall(field_text)):
             if _CODE.fullmatch(col) or _OBJECT.fullmatch(col):
                 continue
             owners = self._all_columns.get(col, [])
@@ -347,7 +401,22 @@ class Retriever:
                     pinned_procs.setdefault(obj, f"clarified: {c.term} = {c.option}")
 
         # 2. vector pass ---------------------------------------------------------------------------
-        hits: list[VectorHit] = self.index.search(question, self.top_k, self.max_distance) if self.index else []
+        intent_example = None
+        if self.index and self.intent_index:
+            vector = self.index.embedder.embed_query(question)
+            hits = self.index.search(question, self.top_k, self.max_distance, vector=vector)
+            route = self.intent_index.match(question, vector, self.max_distance)
+            if route:
+                evidence = self.intent_index.evidence[route]
+                intent_example = ExampleContext(question=evidence["question"], mapping={
+                    "analytical_intent_id": route, "business_context_only": evidence})
+                for obj in self.intent_index.sources[route]:
+                    if obj in onto.entity_by_object:
+                        add(candidates, onto.entity_by_object[obj].name, f"business intent {route}")
+                    elif obj in onto.view_objects:
+                        pinned_views.setdefault(obj, f"business intent {route}")
+        else:
+            hits = self.index.search(question, self.top_k, self.max_distance) if self.index else []
         vec: dict[str, list[VectorHit]] = {}
         for h in hits:
             vec.setdefault(h.doc_type, []).append(h)
@@ -366,9 +435,10 @@ class Retriever:
         for h in vec.get("entity", []):  # vector hits are candidates only: they never decide a join on their own
             add(candidates, h.key, f"vector match (distance {h.distance:.3f})")
 
-        examples = []
-        for h in vec.get("example", []):
-            ex = onto.body.natural_language_examples[int(h.key)]
+        examples = [intent_example] if intent_example else []
+        example_distances = {h.key: h.distance for h in vec.get("example", [])}
+        for key in self.example_ranker.rank(masked, example_distances, max(0, self.top_k.get("example", 0))):
+            ex = onto.body.natural_language_examples[int(key)]
             examples.append(ExampleContext(question=ex.question, mapping=ex.mapping.model_dump(mode="json", exclude_none=True, exclude_defaults=True)))
             if ex.mapping.entity in onto.entities:
                 add(candidates, ex.mapping.entity, f"example '{ex.question}'")
@@ -381,8 +451,11 @@ class Retriever:
         for name in metric_reasons:
             for v in metric_by_name[name].views:
                 view_reasons.setdefault(v, []).append(f"metric {name}")
-        for h in vec.get("view", []):
-            view_reasons.setdefault(h.key, []).append(f"vector match (distance {h.distance:.3f})")
+        distances = {h.key: h.distance for h in vec.get("view", [])}
+        for key in self.view_ranker.rank(masked, distances, max(0, self.top_k.get("view", 0))):
+            reason = (f"vector match (distance {distances[key]:.3f})" if key in distances
+                      else "keyword match on view name or purpose")
+            view_reasons.setdefault(key, []).append(reason)
         proc_reasons: dict[str, list[str]] = {p: [r] for p, r in pinned_procs.items()}
         for name in metric_reasons:
             if (p := metric_by_name[name].source_procedure):

@@ -5,7 +5,7 @@ import { OntologyUpload } from "../components/OntologyUpload";
 
 afterEach(cleanup);
 
-it("rejects non-Markdown files and replaces embeddings using a separate admin token", async () => {
+it.each(["md", "yml", "YAML"])("rejects unsupported files and uploads %s with an admin token", async ext => {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   const events = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
   const send = (event: string, data: unknown) => stream.enqueue(
@@ -17,7 +17,7 @@ it("rejects non-Markdown files and replaces embeddings using a separate admin to
     }
     expect(path).toBe("/admin/ontology/upload");
     expect(init?.headers).toMatchObject({ Authorization: "Bearer admin", "X-Admin-API-Key": "test" });
-    expect(JSON.parse(String(init?.body))).toEqual({ filename: "sample.md", markdown: "# Test" });
+    expect(JSON.parse(String(init?.body))).toEqual({ filename: `sample.${ext}`, markdown: "# Test" });
     expect(init?.headers).toMatchObject({ Accept: "text/event-stream" });
     return new Response(events, { headers: { "Content-Type": "text/event-stream" } });
   });
@@ -29,7 +29,7 @@ it("rejects non-Markdown files and replaces embeddings using a separate admin to
   fireEvent.change(picker, { target: { files: [new File(["text"], "bad.txt")] } });
   expect(screen.getByRole("alert").textContent).toContain(".md");
   expect(fetcher).not.toHaveBeenCalled();
-  const file = new File(["# Test"], "sample.md");
+  const file = new File(["# Test"], `sample.${ext}`);
   file.arrayBuffer = async () => new TextEncoder().encode("# Test").buffer;
   fireEvent.change(picker, { target: { files: [file] } });
   fireEvent.change(screen.getByLabelText("Admin API key"), { target: { value: "test" } });
@@ -37,8 +37,8 @@ it("rejects non-Markdown files and replaces embeddings using a separate admin to
   send("progress", { stage: "validation" });
   const validating = await screen.findByText("Validate ontology");
   await vi.waitFor(() => expect(validating.parentElement?.dataset.state).toBe("In progress"));
-  send("progress", { stage: "embedding" });
-  await vi.waitFor(() => expect(screen.getByText("Generate embeddings").parentElement?.dataset.state).toBe("In progress"));
+  send("progress", { stage: "document" });
+  await vi.waitFor(() => expect(screen.getByText("Prepare ontology").parentElement?.dataset.state).toBe("In progress"));
   expect(validating.parentElement?.dataset.state).toBe("Done");
   send("complete", { id: 3, status: "updated", version: "2.0", documents: 120 });
   stream.close();

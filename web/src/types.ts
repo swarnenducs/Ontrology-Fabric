@@ -61,6 +61,10 @@ export interface GroundingTrace {
 }
 
 export interface Payload {
+  confidence_score?: number | null;
+  confidence_level?: "high" | "moderate" | "low" | null;
+  confidence_breakdown?: Record<string, number> | null;
+  confidence_notes?: string[] | null;
   payload_version?: string;
   status?: string;
   request_id?: string;

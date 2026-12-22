@@ -61,6 +61,12 @@ export function Message({ item, actions, onRate, onDetails, onEdit }: Props) {
                 <button className={"link" + (item.rating === -1 ? " on" : "")} onClick={() => onRate(-1)}>Not helpful</button>
               </>
             )}
+            {typeof item.payload?.confidence_score === "number" && (
+              <span className={`confidence ${item.payload.confidence_level}`}
+                title="Validation points. Open Details to see what was checked.">
+                Confidence {item.payload.confidence_score}% · {item.payload.confidence_level}
+              </span>
+            )}
             {onDetails && item.payload?.grounding_trace && (
               <button className="link" onClick={onDetails}>Details</button>
             )}

@@ -230,11 +230,23 @@ class ExampleMapping(_Strict):
 
 
 class NLExample(_Strict):
+    synonyms: list[str] = Field(default_factory=list)
     question: str
     mapping: ExampleMapping
 
 
+class BusinessIntent(_Strict):
+    id: str = Field(min_length=1, max_length=200)
+    question: str = Field(min_length=1, max_length=4096)
+    synonyms: list[str] = Field(default_factory=list, max_length=64)
+    source_objects: list[str] = Field(default_factory=list)
+    preferred_view: str | None = None
+    evidence: dict = Field(default_factory=dict)
+
+
 class OntologyBody(_Strict):
+    business_intents: list[BusinessIntent] = Field(default_factory=list, max_length=100)
+    intent_version: str | None = None
     name: str
     version: str
     domain: str
@@ -259,6 +271,7 @@ class OntologyBody(_Strict):
 
 
 class OntologyDocument(_Strict):
+    full_source: str | None = None
     ontology: OntologyBody
 
 

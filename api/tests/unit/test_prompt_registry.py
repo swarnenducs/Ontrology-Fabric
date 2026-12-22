@@ -162,10 +162,10 @@ def test_changing_a_template_without_a_version_bump_is_detected(monkeypatch: pyt
     spec = reg.get_prompt("GROUNDING_PROMPT")
     edited = dataclasses.replace(spec, system=spec.system + "\nBe brief.")
     monkeypatch.setitem(reg.PROMPTS, spec.name, edited)
-    assert any("still 2.0" in p for p in reg.version_problems())
+    assert any(f"still {spec.version}" in p for p in reg.version_problems())
     assert reg.main(["--write"]) == 1  # refuses to record until the version is bumped
-    monkeypatch.setitem(reg.PROMPTS, spec.name, dataclasses.replace(edited, version="2.1"))
-    assert any("bumped to 2.1" in p for p in reg.version_problems())
+    monkeypatch.setitem(reg.PROMPTS, spec.name, dataclasses.replace(edited, version="2.3"))
+    assert any("bumped to 2.3" in p for p in reg.version_problems())
 
 
 # --------------------------------------------------------------------------- runner

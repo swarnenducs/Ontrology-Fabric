@@ -209,5 +209,5 @@ class OntologyStatusOutput(_Model):
     waived: int
     unwaived: list[str] = Field(default_factory=list)
     stale_waivers: list[str] = Field(default_factory=list)
-    index_mode: Literal["vector", "keyword_only"]
+    index_mode: Literal["full", "vector", "keyword_only"]
     index_documents: int | None = None

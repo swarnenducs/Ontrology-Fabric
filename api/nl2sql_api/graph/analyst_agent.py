@@ -132,7 +132,7 @@ class AnalystTools:
         except _Failed as f:
             return {"status": "error", "error": str(f)}
         return {"status": res.status, "not_documented": res.not_documented, "objects": res.objects,
-                "context_yaml": res.context_yaml[:CONTEXT_CHARS]}
+                "context_yaml": res.context_yaml if res.context.get("retrieval_mode") == "full" else res.context_yaml[:CONTEXT_CHARS]}
 
     def earlier_result(self, ref: str, max_rows: int = 50) -> dict[str, Any]:
         turn = self._turn(ref)
@@ -277,7 +277,10 @@ class AnalystAgent:
                         result = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
                 else:
                     result = {"error": f"unknown tool {name}"}
-                out.append(ToolMessage(json.dumps(result, default=str)[:20_000], tool_call_id=call["id"], name=name))
+                payload = json.dumps(result, default=str)
+                if name != "search_ontology":
+                    payload = payload[:20_000]
+                out.append(ToolMessage(payload, tool_call_id=call["id"], name=name))
             return {"messages": out}
 
         def route(s: AgentState) -> str:

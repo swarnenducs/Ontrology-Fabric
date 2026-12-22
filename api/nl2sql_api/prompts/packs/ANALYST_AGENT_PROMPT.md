@@ -1,6 +1,6 @@
 ---
 name: ANALYST_AGENT_PROMPT
-version: "1.0"
+version: "1.1"
 purpose: Answer a grounded data question by writing, running, checking and refining read-only queries.
 output_model: AnalystConclusion
 inputs:

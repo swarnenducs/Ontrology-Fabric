@@ -1,6 +1,6 @@
 ---
 name: GROUNDING_PROMPT
-version: "2.0"
+version: "2.2"
 purpose: Map the question to documented objects, metrics and rules, or ask / refuse.
 output_model: GroundingResult
 inputs:

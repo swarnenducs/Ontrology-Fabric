@@ -26,7 +26,7 @@ import yaml
 from fabric_mcp.ontology.loader import Ontology
 from fabric_mcp.ontology.models import Metric
 
-DocType = Literal["entity", "metric", "view", "procedure", "example", "condition_type"]
+DocType = Literal["entity", "metric", "view", "procedure", "example", "condition_type", "intent"]
 DOC_TYPES: tuple[DocType, ...] = ("entity", "metric", "view", "procedure", "example", "condition_type")
 INDEX_SCHEMA_VERSION = "1"
 
@@ -175,6 +175,10 @@ def build_documents(onto: Ontology) -> list[OntologyDoc]:
         docs.append(OntologyDoc(f"condition_type:{ct.code}", "condition_type", ct.code,
                                 f"Condition type {ct.code}: {ct.meaning} ({ct.entity})",
                                 {"snippet": _snippet(ct), "entity": ct.entity, "object": info.object if info else ""}))
+    for route in body.business_intents:
+        for i, text in enumerate([route.question, *route.synonyms]):
+            docs.append(OntologyDoc(f"intent:{route.id}:{i}", "intent", route.id, text,
+                                    {"definition": route.model_dump_json()}))
     return docs
 
 
@@ -287,9 +291,10 @@ class OntologyIndex:
             raise IndexNotReadyError("; ".join(problems) + ": run python scripts/index_ontology_chroma.py")
         return cls(col, embedder)
 
-    def search(self, question: str, top_k: dict[DocType, int], max_distance: float) -> list[VectorHit]:
+    def search(self, question: str, top_k: dict[DocType, int], max_distance: float, *, vector=None) -> list[VectorHit]:
         """Per-type top-k, dropping hits farther than ``max_distance`` (cosine distance)."""
-        vector = self.embedder.embed_query(question)
+        if vector is None:
+            vector = self.embedder.embed_query(question)
         hits: list[VectorHit] = []
         for doc_type, k in top_k.items():
             if k <= 0:

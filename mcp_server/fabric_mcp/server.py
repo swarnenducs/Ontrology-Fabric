@@ -149,7 +149,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
                              revision: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]) -> dict:
             """Admin only. Validate and replace the complete ontology and its embeddings."""
             authorize_upload(secret)
-            stages = ("validation", "embedding", "indexing", "verification", "activation", "cleanup")
+            stages = ("validation", "document" if store.full else "embedding", "indexing", "verification", "activation", "cleanup")
 
             def report(stage):
                 try:
@@ -287,7 +287,7 @@ def create_server(settings: Settings, *, onto: Ontology, retriever: Retriever, e
             status="ok" if rep.ok else "issues", ontology_name=onto.body.name, ontology_version=onto.body.version,
             data_mode=mode, data_through=data_through, findings=len(rep.findings), waived=len(rep.waived),
             unwaived=[str(f) for f in rep.unwaived], stale_waivers=[str(w) for w in rep.stale_waivers],
-            index_mode="vector" if index is not None else "keyword_only", index_documents=documents)
+            index_mode="full" if store and store.full else "vector" if index is not None else "keyword_only", index_documents=documents)
 
     return mcp
 
@@ -305,7 +305,7 @@ def main() -> None:  # pragma: no cover - starts a network server
 
     seed = settings.resolve(settings.CHROMA_PATH)
     store = None
-    if settings.MCP_UPLOAD_SECRET or (seed.with_name(seed.name + "_live") / "active.yml").exists():
+    if settings.RETRIEVAL_MODE == "full" or settings.MCP_UPLOAD_SECRET or (seed.with_name(seed.name + "_live") / "active.yml").exists():
         store = OntologyStore(settings)
         retriever = store.current
         onto = retriever.onto
