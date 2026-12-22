@@ -34,12 +34,14 @@ export function Message({ item, actions, onRate, onDetails, onEdit }: Props) {
   const blocks = item.payload?.blocks;
   return (
     <div className="row assistant">
-      <div className="avatar" aria-hidden>GL</div>
+      <div className="avatar" role="img" aria-label="AI agent">
+        <img src="/agent.svg" alt="" /><span>AI</span>
+      </div>
       <div className="assistant-body">
         {item.running && (
-          <div className="progress" aria-live="polite">
-            <span className="spinner" />
-            <span>{item.progress?.at(-1) ?? "Thinking"}</span>
+          <div className="progress" role="status">
+            <strong>Thinking<span className="thinking-dots" aria-hidden="true"><i /><i /><i /></span></strong>
+            {item.progress?.at(-1) && <span>{item.progress.at(-1)}</span>}
             {item.progress && item.progress.length > 1 && (
               <span className="muted small">step {item.progress.length}</span>
             )}

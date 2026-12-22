@@ -241,7 +241,7 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
   if (locked) return (
     <div className="access-backdrop">
     <section className="access-panel" role="dialog" aria-modal="true" aria-labelledby="session-title">
-      <span className="badge">Gold Layer Assistant</span>
+      <span className="badge"><img className="agent-logo" src="/agent.svg" alt="" />IPP Insight AI</span>
       <h1 id="session-title">Start your session</h1>
       <p>Use the same ID each time to find your previous conversations.</p>
       <form onSubmit={async e => {
@@ -295,7 +295,7 @@ export default function App({ api = defaultApi }: { api?: ApiClient }) {
           <button className="link" onClick={() => setSideOpen((v) => !v)} aria-label="Toggle history">
             {sideOpen ? "Hide history" : "Show history"}
           </button>
-          <div className="brand">Gold Layer Assistant</div>
+          <div className="brand"><img className="agent-logo" src="/agent.svg" alt="" />IPP Insight AI</div>
           {api.singleUser && me && <button className="link" disabled={busy} onClick={() => window.location.reload()}>
             {api.sessionOwner} · Switch user
           </button>}

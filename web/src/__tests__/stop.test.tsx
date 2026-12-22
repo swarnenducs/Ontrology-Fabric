@@ -71,6 +71,8 @@ describe("Stop and edit", () => {
     render(<App api={new ApiClient("u", fetcher as unknown as typeof fetch)} />);
     ask("top 5 agreements by business impact");
     await screen.findByText("Finding the documented data");
+    expect(screen.getByText("Thinking")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "AI agent" }).textContent).toBe("AI");
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Stop the answer" }));
@@ -78,6 +80,7 @@ describe("Stop and edit", () => {
     await waitFor(() => expect(posts).toContain("/v1/sessions/s1/stop"));
     expect(box().value).toBe("top 5 agreements by business impact");
     expect(screen.getByRole("status").textContent).toContain("Stopped. Edit your question and send it again.");
+    expect(screen.queryByText("Thinking")).toBeNull();
     expect(screen.queryByText("Finding the documented data")).toBeNull(); // the half answer is gone
     await screen.findByRole("button", { name: "Send" });
     expect(screen.queryByRole("alert")).toBeNull(); // a stop is not an error
